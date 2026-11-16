@@ -1,0 +1,21 @@
+# 手先カメラを目標フレームの正面へ向け、静止したら成功する。
+# 目標を見失った・どの姿勢もIKが通らない・timeout を過ぎた場合は abort する。
+
+# 正対する対象のフレーム（例: marker_0、紙面重心）
+string target_frame
+# 目標がこの時間 [s] 変わらなければ「静止した」とみなして成功
+float32 settle_time
+# 0 ならサーバ側の既定値を使う
+float32 velocity_scale
+# 0 なら無制限 [s]
+float32 timeout
+---
+# 最後に使った視点。法線からのずれ角 [deg] と目標からの距離 [m]
+float32 theta_deg
+float32 distance
+string message
+---
+float32 theta_deg
+float32 distance
+# いまの視点を持ち続けているか
+bool holding
