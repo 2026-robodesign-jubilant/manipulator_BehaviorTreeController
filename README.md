@@ -1,118 +1,150 @@
 # manipulator_BehaviorTreeController
 
-マニピュレータのスキル（正対・OCR・読み上げ・決まった動き）を BehaviorTree.CPP v4 で組み合わせて動かす。
-構成は Nav2 にならい、**BT は流れの指揮だけを担当し、実際の処理は各スキルのアクションサーバに任せる**。
+CRANE-X7 を動かすノードは書けるけれど、状態遷移（「この条件ならこの動作に切り替える」）を
+書くのは難しい、という人のための最小構成の BT（ビヘイビアツリー）。
 
-ROS 2 Jazzy / BehaviorTree.CPP 4.10（`ros-jazzy-behaviortree-cpp`）
+動作（スキル）はこれまでどおり1つずつノードとして書き、どの動作をいつ動かすかは
+XML の木で書く。木を回す部分と「アームを同時に2つの動作で動かさない」管理は
+このリポジトリが受け持つ。
 
-## パッケージ
+ROS 2 Jazzy / [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4（Nav2 の BT と同じもの）/ MoveIt
 
-| パッケージ | 中身 |
-|---|---|
-| `manipulator_skill_msgs` | BT から呼ぶスキルのアクション定義。スキル側はこれだけに依存すればよく、BT のコードは知らなくてよい |
-| `manipulator_bt` | 木を実行する `bt_executor`、BT ノードのプラグイン、木の XML |
-| `manipulator_bt_mocks` | ロボット無しで木を試すための偽のスキルサーバ |
+## 最小の例: pick and place と home を切り替える
+
+```bash
+# 実機なし（模擬ハードウェア）
+ros2 launch manipulator_bt_crane_x7 sim.launch.py use_rviz:=false
+
+# 別の端末で切り替える
+ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: pick}"   # pick and place を繰り返す
+ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: home}"   # home へ戻って待つ
+```
+
+pick and place の途中で `home` に切り替えると、pick and place を取り消し、アームが
+止まりきってから home へ動く。
+
+実機では、先に `ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0` を
+起動し、`ros2 launch manipulator_bt_crane_x7 bt.launch.py` でスキルと BT を起動する。
+
+## 構成
 
 ```mermaid
 graph LR
-  BT["bt_executor<br/>trees/*.xml"] -- AlignToTarget --> A["aruco_follower など"]
-  BT -- ReadText --> O["OCR"]
-  BT -- Speak --> T["読み上げ"]
-  BT -- PlayMotion / MoveToNamedPose --> A
-  F["疲労度の配信"] -- /fatigue --> BT
-  A -- TF --> BT
+  PUB["ros2 topic pub<br/>/bt/mode"] -- "/bt/mode" --> BT["bt_executor<br/>木: pick_and_home.xml"]
+  BT == "RunSkill" ==> PP["pick_and_place_server"]
+  BT == "RunSkill" ==> HM["home_server"]
+  PP -- MoveGroupInterface --> MG["move_group"]
+  HM -- MoveGroupInterface --> MG
+  MG == FollowJointTrajectory ==> CTRL["crane_x7_arm_controller"]
 ```
 
-## スキルとの約束（アクション）
+| パッケージ | 中身 |
+|---|---|
+| `manipulator_bt_msgs` | スキルを呼ぶ共通のアクション `RunSkill`（成否だけを返す） |
+| `manipulator_bt` | 木を回す `bt_executor` と、スキルを呼ぶ BT ノード `RunSkill` |
+| `manipulator_bt_crane_x7` | CRANE-X7 のスキル2つ（pick and place、home）、木、起動ファイル |
 
-| BT ノード | アクション（既定のサーバ名） | 成功の条件 |
+MoveIt の計画・実行は move_group 1つが行い、各スキルはそこへ頼むだけ
+（crane_x7_examples と同じ `MoveGroupInterface`）。
+
+## 木の書き方
+
+[manipulator_bt_crane_x7/trees/pick_and_home.xml](manipulator_bt_crane_x7/trees/pick_and_home.xml):
+
+```xml
+<Switch2 variable="{mode}" case_1="pick" case_2="home">
+  <Repeat num_cycles="-1">                      <!-- mode = pick -->
+    <RunSkill action_name="pick_and_place"/>
+  </Repeat>
+  <Sequence>                                    <!-- mode = home -->
+    <RunSkill action_name="home"/>
+    <SubTree ID="Wait"/>
+  </Sequence>
+  <SubTree ID="Wait"/>                          <!-- それ以外 -->
+</Switch2>
+```
+
+- `{mode}` は topic `/bt/mode` の値（`bt_executor` が書き込む）
+- `Switch2` は `switch` 文と同じ。`{mode}` が変わると、動いている子を止めて別の子を始める
+- `<RunSkill action_name="..."/>` でスキルを名前で呼ぶ。スキルが成功すれば SUCCESS、失敗すれば FAILURE
+
+よく使う BehaviorTree.CPP の標準ノード:
+
+| やりたいこと | ノード |
+|---|---|
+| 順番に実行する | `Sequence` |
+| 成功するまで順に試す（失敗したら別の手） | `Fallback` |
+| 値で分岐する（switch 文） | `Switch2`、`Switch3` ... |
+| 繰り返す（-1 で無限） | `Repeat num_cycles` |
+| 失敗したらやり直す | `RetryUntilSuccessful num_attempts` |
+| 待つ | `Sleep msec` |
+
+## スキルを足す
+
+スキルは「アームを動かす関数」を `SkillServer` に渡したノード。C++ の BT ノードを書く必要はない。
+いちばん短い例が [home_server.cpp](manipulator_bt_crane_x7/src/home_server.cpp):
+
+```cpp
+SkillServer server(
+  node, "home",                                     // スキルの名前（木の action_name）
+  [arm](SkillServer::Context & context) {           // 動作の本体。true で成功
+    arm->setNamedTarget("home");
+    return static_cast<bool>(arm->move());
+  },
+  [arm]() {arm->stop();});                          // 取り消されたときに止める
+```
+
+1. crane_x7_examples のような単一ノードの `main` の中身を、`run`（上の2つ目の関数）に移す
+2. 動作の区切りごとに `context.canceled()` を確かめ、true なら false を返して抜ける
+   （[pick_and_place_server.cpp](manipulator_bt_crane_x7/src/pick_and_place_server.cpp) を参照）
+3. `stop` で、動いている最中のアームを止める（`MoveGroupInterface::stop()`）
+4. `CMakeLists.txt` の `foreach(skill ...)` に足し、起動ファイルで起動する
+5. 木に `<RunSkill action_name="スキルの名前"/>` と書く
+
+## アームを同時に動かさない仕組み
+
+コントローラは、新しい軌道が届くと動いている軌道を捨てて新しいほうに従う。2つの動作が
+同時にアームを動かすと、互いに上書きし合う。そこで BT 側でアームの使用中を管理する。
+
+- `RunSkill` は既定で資源 `arm` を使う。`arm` が使用中なら、空くまで待ってから始める
+- 割り込まれた（halt された）`RunSkill` は、スキルを取り消し、**スキルが止まりきるまで
+  `arm` を手放さない**。次の動作は前の動作が止まってから動き出す
+- 取り消しが `release_timeout`（既定 5 秒）を過ぎても終わらなければ、警告を出して手放す
+- アームを使わないスキルは `<RunSkill action_name="..." resource=""/>` にすると並行して動ける
+
+BT を通らずにアームを動かすもの（RViz の MotionPlanning パネルで計画・実行する、
+crane_x7_examples を同時に動かす、など）はこの管理の外にあるので、BT を動かしている
+間は使わないこと。
+
+### bt_executor のパラメータ
+
+| パラメータ | 既定 | 意味 |
 |---|---|---|
-| `AlignToTarget` | `AlignToTarget`（`align_to_target`） | 目標の正面で `settle_time` 静止した |
-| `ReadText` | `ReadText`（`read_text`） | 読めて、信頼度が `min_confidence` 以上（判定は BT 側） |
-| `Speak` | `Speak`（`speak`） | 読み終わった |
-| `PlayMotion` | `PlayMotion`（`play_motion`） | 動きが終わった |
-| `MoveToNamedPose` | `MoveToNamedPose`（`move_to_named_pose`） | 姿勢に着いた |
+| `tree_file` | （必須） | 実行する木の XML |
+| `initial_mode` | `home` | `/bt/mode` が届くまでの `{mode}` |
+| `tick_rate_hz` | 10.0 | 木を評価する周期 |
+| `release_timeout` | 5.0 | 割り込んだスキルが止まるのを待つ上限 [s] |
+| `groot_port` | 1667 | [Groot2](https://www.behaviortree.dev/groot/) で実行中の木を見るときのポート。0 で無効 |
 
-サーバ名は各ノードの `server_name` ポートで変えられる。
+### RunSkill のポート
 
-スキルサーバを実装するときの決まり:
-
-- 失敗したら abort する。BT は SUCCEEDED 以外をすべて FAILURE として扱う
-- **取り消し（cancel）に応じる**。疲れたときの割り込みや Ctrl-C で、BT は動作中の goal を取り消す
-- rclpy でサーバを書く場合は `MultiThreadedExecutor` と `ReentrantCallbackGroup` を使う。実行中にも取り消し要求を受け取れるようにするため（`manipulator_bt_mocks/mock_skills.py` が例）
-
-条件ノードは topic と TF を読む:
-
-| BT ノード | 読むもの |
-|---|---|
-| `IsTired` | `/fatigue`（`std_msgs/Float32`、0〜1）。`threshold` 以上なら SUCCESS、値を `fatigue` に書く |
-| `IsTargetVisible` | `base_frame` → `target_frame` の TF が `max_age` 以内に更新されていれば SUCCESS |
-
-## 木（XML）
-
-| ファイル | 内容 |
-|---|---|
-| `manipulator_bt/trees/read_document.xml` | 紙を探す → 正対する → 読む → 読み上げる → 次の紙を待つ、を繰り返す。疲れたら休む |
-| `manipulator_bt/trees/template.xml` | **新しい木を作るときの雛形**。使えるノードとポートの一覧、書くときの注意をコメントにまとめてある |
-| `manipulator_bt/trees/nodes_model.xml` | Groot2 用のノード定義。Groot2 で木を編集するときに読み込む |
-
-`read_document.xml` では、疲れを2段階で出す。
-
-- `rest_threshold`（0.7）: 読み上げが終わった区切りで休む。動作の途中では止めない
-- `exhausted_threshold`（1.0）: 作業を途中で打ち切って休む。動作中の goal は取り消される
-
-ノードを足したり変えたりしたら、`nodes_model.xml` を作り直す:
-
-```bash
-ros2 run manipulator_bt bt_executor --ros-args -p dump_models_path:=$(pwd)/manipulator_bt/trees/nodes_model.xml
-```
+| ポート | 既定 | 意味 |
+|---|---|---|
+| `action_name` | （必須） | 呼ぶスキルの名前 |
+| `resource` | `arm` | 同時に使えない資源。空なら制限しない |
+| `server_timeout` | 10.0 | スキルのサーバが起動するまで待つ時間 [s] |
 
 ## ビルド
 
-```bash
-cd <ワークスペース>/src && rosdep install -r -y -i --from-paths .
-cd <ワークスペース> && colcon build --symlink-install
-source install/setup.bash
-```
-
-## 実行
-
-ロボット無しで試す（偽のスキルサーバと一緒に起動する）:
+CRANE-X7 のパッケージ（crane_x7_ros、crane_x7_description）は `deps.repos` に入っている。
 
 ```bash
-ros2 launch manipulator_bt_mocks mock_demo.launch.py
+cd <ワークスペース>/src
+git clone https://github.com/2026-robodesign-jubilant/manipulator_BehaviorTreeController.git
+vcs import . < manipulator_BehaviorTreeController/deps.repos
+cd .. && rosdep install -r -y -i --from-paths src
+colcon build --symlink-install
 ```
 
-偽のサーバは、目標の TF を一定時間ごとに消して紙の差し替えを真似る。疲労度は動作中に増え、休んでいる間に減る。
-疲れの分岐を試すときは、疲労が早く溜まるようにする:
-
-```bash
-ros2 run manipulator_bt_mocks mock_skills --ros-args -p fatigue_rate:=0.15 -p recovery_rate:=0.04
-```
-
-本物のスキルサーバに対して実行する:
-
-```bash
-ros2 launch manipulator_bt bt_executor.launch.py tree_file:=<木の XML>
-```
-
-### bt_executor のパラメータ（`manipulator_bt/config/bt_executor.yaml`）
-
-| パラメータ | 既定値 | 意味 |
-|---|---|---|
-| `tree_file` | `trees/read_document.xml` | 実行する木 |
-| `plugin_libs` | 同梱の2つ | 読み込む BT ノードのプラグイン。自作のノードはここに足す |
-| `tick_rate_hz` | 10.0 | tick の周期 |
-| `groot_port` | 1667 | Groot2 で実行中の木を見るためのポート。0 なら配信しない |
-| `restart_on_finish` | false | 木が終わったら最初からやり直すか |
-| `dump_models_path` | 空 | 指定すると Groot2 用のノード定義を書き出して終了する |
-
-## BT ノードを足す
-
-1. `manipulator_bt/src/plugins/` にクラスを書く。アクションを呼ぶノードは `RosActionNode<ActionT>` を継承し、`setGoal` と（必要なら）`onResult` を実装する
-2. ファイルの最後の `BT_REGISTER_NODES` で登録する
-3. 新しい共有ライブラリにした場合は、`CMakeLists.txt` に追加し、`plugin_libs` にも足す
-4. `nodes_model.xml` を作り直す
-
-ROS ノードと TF バッファは、`bt_executor` が Blackboard のルートに `node`、`tf_buffer` として置いている。
-プラグインからは `get_ros_node(config)` で取り出す。
+チームのワークスペース（robodesign2026_jubilant）では `team.repos` が CRANE-X7 を取り込むので、
+`deps.repos` は使わない（二重に取り込むと colcon が止まる）。

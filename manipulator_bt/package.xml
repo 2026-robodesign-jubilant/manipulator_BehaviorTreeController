@@ -2,24 +2,18 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>manipulator_bt</name>
-  <version>0.1.0</version>
-  <description>BehaviorTree.CPP でマニピュレータのスキルを組み合わせる実行ノードとBTノード</description>
+  <version>0.2.0</version>
+  <description>BehaviorTree.CPP の木を回し、スキルを1つずつ呼ぶ最小構成の実行ノード</description>
   <maintainer email="arukahole137@gmail.com">YamamotoSoya</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <depend>ament_index_cpp</depend>
   <depend>behaviortree_cpp</depend>
-  <depend>manipulator_skill_msgs</depend>
+  <depend>manipulator_bt_msgs</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_action</depend>
   <depend>std_msgs</depend>
-  <depend>tf2</depend>
-  <depend>tf2_ros</depend>
-
-  <exec_depend>launch</exec_depend>
-  <exec_depend>launch_ros</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

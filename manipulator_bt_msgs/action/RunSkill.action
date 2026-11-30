@@ -1,0 +1,7 @@
+# スキル（アームの決まった動作など）を1回実行する。
+# 成否はアクションの状態で返す: 成功 SUCCEEDED / 失敗 ABORTED / 取り消し CANCELED
+---
+string message
+---
+# いま何をしているか（ログ・確認用）
+string state

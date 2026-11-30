@@ -1,9 +1,9 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>manipulator_skill_msgs</name>
-  <version>0.1.0</version>
-  <description>BTから呼ぶマニピュレータのスキル（アクション）の定義</description>
+  <name>manipulator_bt_msgs</name>
+  <version>0.2.0</version>
+  <description>BT からスキルを呼ぶための共通のアクション</description>
   <maintainer email="arukahole137@gmail.com">YamamotoSoya</maintainer>
   <license>Apache-2.0</license>
 

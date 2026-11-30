@@ -1,9 +1,0 @@
-# 名前つきの決まった動き（tired, look_around など）を再生する。
-
-string name
-# 動きの大きさ。0〜1 を目安にする（tired なら疲労度を渡す）
-float32 intensity
----
----
-# 0〜1
-float32 progress

@@ -14,26 +14,24 @@
 
 // XML の木を読み込んで tick し続けるノード（Nav2 の bt_navigator に相当）。
 //
-// BTノードはプラグイン（共有ライブラリ）として plugin_libs から読み込む。
-// ROS ノードと TF バッファは Blackboard のルートに置き、各BTノードが共有する。
+// - BT ノード RunSkill を登録する。スキルはこれで名前を指定して呼ぶ
+// - topic bt/mode（std_msgs/String）を Blackboard の {mode} に書く。
+//   木の中で Switch などに使い、外から動作を切り替える
+// - Ctrl-C を受けたら木を halt し、動作中のスキルを取り消してから終わる
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
-#include <vector>
 
-#include "ament_index_cpp/get_package_share_directory.hpp"
 #include "behaviortree_cpp/bt_factory.h"
 #include "behaviortree_cpp/loggers/groot2_publisher.h"
-#include "behaviortree_cpp/utils/shared_library.h"
-#include "behaviortree_cpp/xml_parsing.h"
+#include "manipulator_bt/resource_lock.hpp"
+#include "manipulator_bt/run_skill_node.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "tf2_ros/buffer.h"
-#include "tf2_ros/transform_listener.h"
+#include "std_msgs/msg/string.hpp"
 
 namespace
 {
@@ -49,81 +47,74 @@ void on_signal(int)
 
 int main(int argc, char ** argv)
 {
-  // Ctrl-C で rclcpp が先に落ちると、動作中のアクションを取り消せない。
+  // Ctrl-C で rclcpp が先に落ちると、動作中のスキルを取り消せない。
   // 自前で止める合図だけ受け取り、取り消しを送ってから終了する
   rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
   std::signal(SIGINT, on_signal);
   std::signal(SIGTERM, on_signal);
 
   auto node = std::make_shared<rclcpp::Node>("bt_executor");
-  const auto share = ament_index_cpp::get_package_share_directory("manipulator_bt");
-
-  const auto tree_file = node->declare_parameter<std::string>(
-    "tree_file", share + "/trees/read_document.xml");
-  const auto plugin_libs = node->declare_parameter<std::vector<std::string>>(
-    "plugin_libs",
-    {"manipulator_bt_skill_nodes", "manipulator_bt_condition_nodes"});
+  const auto tree_file = node->declare_parameter<std::string>("tree_file", "");
   const auto tick_rate_hz = node->declare_parameter<double>("tick_rate_hz", 10.0);
+  // 起動直後の {mode}。bt/mode が届くまではこの値
+  const auto initial_mode = node->declare_parameter<std::string>("initial_mode", "home");
+  // 割り込まれたスキルの取り消しを待つ上限 [s]。過ぎたら次のスキルに資源を渡す
+  const auto release_timeout = node->declare_parameter<double>("release_timeout", 5.0);
   // 0 なら Groot2 への配信をしない
   const auto groot_port = node->declare_parameter<int>("groot_port", 1667);
-  // 木が SUCCESS / FAILURE で終わったら、最初からやり直すか
-  const auto restart_on_finish = node->declare_parameter<bool>("restart_on_finish", false);
-  // 空でなければ、Groot2 用のノード定義をこのパスに書き出して終了する
-  const auto dump_models_path = node->declare_parameter<std::string>("dump_models_path", "");
 
+  if (tree_file.empty()) {
+    RCLCPP_FATAL(node->get_logger(), "tree_file パラメータで木の XML を指定すること");
+    return 1;
+  }
+
+  auto lock = std::make_shared<manipulator_bt::ResourceLock>(
+    std::chrono::duration<double>(release_timeout));
   BT::BehaviorTreeFactory factory;
-  for (const auto & lib : plugin_libs) {
-    factory.registerFromPlugin(BT::SharedLibrary::getOSName(lib));
-  }
-
-  if (!dump_models_path.empty()) {
-    std::ofstream(dump_models_path) << BT::writeTreeNodesModelXML(factory) << "\n";
-    RCLCPP_INFO(node->get_logger(), "ノード定義を書き出した: %s", dump_models_path.c_str());
-    rclcpp::shutdown();
-    return 0;
-  }
-
-  auto tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
-  tf2_ros::TransformListener tf_listener(*tf_buffer, node, false);
+  factory.registerNodeType<manipulator_bt::RunSkill>("RunSkill", node, lock);
 
   auto blackboard = BT::Blackboard::create();
-  blackboard->set("node", node);
-  blackboard->set("tf_buffer", tf_buffer);
+  blackboard->set<std::string>("mode", initial_mode);
+
+  // コールバックは下のループの spin の中、tick と同じスレッドで呼ばれる
+  auto mode_sub = node->create_subscription<std_msgs::msg::String>(
+    "bt/mode", 10, [&](std_msgs::msg::String::ConstSharedPtr msg) {
+      const auto current = blackboard->get<std::string>("mode");
+      if (msg->data != current) {
+        RCLCPP_INFO(node->get_logger(), "mode: %s -> %s", current.c_str(), msg->data.c_str());
+        blackboard->set<std::string>("mode", msg->data);
+      }
+    });
 
   BT::Tree tree = factory.createTreeFromFile(tree_file, blackboard);
-  RCLCPP_INFO(node->get_logger(), "木を読み込んだ: %s", tree_file.c_str());
+  RCLCPP_INFO(
+    node->get_logger(), "木を読み込んだ: %s（mode=%s）", tree_file.c_str(), initial_mode.c_str());
 
   std::unique_ptr<BT::Groot2Publisher> groot;
   if (groot_port > 0) {
     groot = std::make_unique<BT::Groot2Publisher>(tree, groot_port);
-    RCLCPP_INFO(node->get_logger(), "Groot2 へ配信中 (port %ld)", groot_port);
   }
 
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
-
   const auto period = std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::duration<double>(1.0 / tick_rate_hz));
 
   while (!g_stop) {
-    // 先に spin して、届いたアクションの結果や topic を tick に反映させる。
-    // spin_some だと action client は1回に1種類しか処理せず feedback を優先するので、
-    // feedback を出し続けるスキルでは goal の受理通知が結果の直前まで遅れ、取り消せない
+    // 届いたスキルの結果や mode を、tick の前に反映させる。spin_some だと
+    // action client が1回に1種類の応答しか処理せず、受理の通知が遅れる
     executor.spin_all(std::chrono::milliseconds(50));
-    const BT::NodeStatus status = tree.tickOnce();
 
+    const BT::NodeStatus status = tree.tickOnce();
     if (status == BT::NodeStatus::SUCCESS || status == BT::NodeStatus::FAILURE) {
       RCLCPP_INFO(node->get_logger(), "木が終了した: %s", BT::toStr(status).c_str());
-      if (!restart_on_finish) {
-        break;
-      }
-      tree.haltTree();
+      break;
     }
-    // アクションの結果が届くと emitWakeUpSignal で早めに起きる
+    // スキルの結果が届くと emitWakeUpSignal で早めに起きる
     tree.sleep(period);
   }
 
-  // 動作中のアクションを取り消し、その要求が送り出されるまで少し回す
+  // 動作中のスキルを取り消し、その要求が送り出されるまで少し回す
   tree.haltTree();
   for (int i = 0; i < 10; ++i) {
     executor.spin_all(std::chrono::milliseconds(20));

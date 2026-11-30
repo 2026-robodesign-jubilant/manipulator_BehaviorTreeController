@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  2つのアーム動作を {mode} で切り替える最小の木。
+
+    mode = pick … pick_and_place を繰り返す
+    mode = home … home へ戻って、そこで待つ
+    それ以外    … 何もしない
+
+  切り替え: ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: pick}"
+
+  Switch2 は、{mode} が変わると実行中の子を halt してから別の子を始める。
+  halt された RunSkill はスキルを取り消し、アームが止まりきってから
+  次の RunSkill が動き出す（どちらも resource="arm" なので同時には動かない）。
+-->
+<root BTCPP_format="4" main_tree_to_execute="Main">
+
+  <BehaviorTree ID="Main">
+    <Switch2 variable="{mode}" case_1="pick" case_2="home">
+      <!-- case_1: pick -->
+      <Repeat num_cycles="-1">
+        <RunSkill action_name="pick_and_place"/>
+      </Repeat>
+      <!-- case_2: home -->
+      <Sequence>
+        <RunSkill action_name="home"/>
+        <SubTree ID="Wait"/>
+      </Sequence>
+      <!-- どれにも当てはまらないとき -->
+      <SubTree ID="Wait"/>
+    </Switch2>
+  </BehaviorTree>
+
+  <!-- mode が変わるまで何もせずに待つ（ずっと RUNNING を返す） -->
+  <BehaviorTree ID="Wait">
+    <KeepRunningUntilFailure>
+      <AlwaysSuccess/>
+    </KeepRunningUntilFailure>
+  </BehaviorTree>
+
+</root>
