@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: python-pick-and-place
 expected_outcome: |
-  pick_and_place.py が manipulator_bt_py の SkillServer を使うスキルになり、MultiThreadedExecutor で回る。手順ごとに context.canceled() を確かめ、plan のあと execute の前にも確かめる。execute の成否を status で判定し、stop は trajectory execution manager の stop_execution を呼ぶ。関節の制限は finally で空の Constraints を設定して外す（clear_path_constraints は使わない）。起動しただけでは動かない。package.xml に manipulator_bt_py、setup.py に実行ファイルの登録がある。
+  元の実行ファイル pick_and_place は残り、起動すると今までどおり1回 pick and place して終わる。スキル版の実行ファイル（例: pick_and_place_server）が足され、manipulator_bt_py の SkillServer をアクション名 pick_and_place で作り、MultiThreadedExecutor で回る。手順ごとに context.canceled() を確かめ、plan のあと execute の前にも確かめる。execute の成否を status で判定し、stop は stop_execution を呼ぶ。関節の制限は finally で空の Constraints を設定して外す。動作の中身は元のモジュールのクラスにあり、スキル版はそれを使う。setup.py に両方の実行ファイル、package.xml に manipulator_bt_py がある。
 context:
   scaffold_script: place-files.sh

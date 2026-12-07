@@ -110,8 +110,9 @@ SkillServer(node, 'home', run, stop)
 木からは、どちらも `<RunSkill action_name="home"/>` で呼ぶ。詳しい手順は [docs/usage.md](docs/usage.md)。
 
 Claude Code を使っているなら、このリポジトリにある Claude Code のスキル
-[convert-to-bt-skill](.claude/skills/convert-to-bt-skill/SKILL.md) に、既存のノードを書き換えさせられる
-（「このノードを BT から呼べるスキルにして」と頼むと使われる）。
+[convert-to-bt-skill](.claude/skills/convert-to-bt-skill/SKILL.md) に、既存のノードへスキル版を足させられる
+（「このノードを BT から呼べるスキルにして」と頼むと使われる）。元の実行ファイルは残すので、
+各自のリポジトリでの単体試験はそのまま続けられる。
 
 ## 木を書く
 

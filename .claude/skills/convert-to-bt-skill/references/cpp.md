@@ -1,4 +1,4 @@
-# C++（MoveGroupInterface）の書き換え方
+# C++（MoveGroupInterface）でスキル版を足す
 
 完成形のサンプル: manipulator_BehaviorTreeController の `examples/cpp/template/`
 （`src/home_server.cpp`、`src/pick_and_place_server.cpp`、`CMakeLists.txt`、`launch/bt.launch.py`）。
@@ -7,11 +7,12 @@
 ## 目次
 
 1. SkillServer の使い方
-2. 短い動作（1手で終わる）の変更前後
-3. 手順が多い動作
-4. 動き続けるノード（タイマーで追従など）
-5. ビルドの設定
-6. launch
+2. 元の実行ファイルを残してスキル版を足す（ファイルの分け方）
+3. 短い動作（1手で終わる）: 元と、スキル版の main
+4. 手順が多い動作
+5. 動き続けるノード（タイマーで追従など）
+6. ビルドの設定
+7. launch
 
 ## 1. SkillServer の使い方
 
@@ -35,9 +36,53 @@ SkillServer server(
 - `run` が返ったとき、取り消し中なら CANCELED、true なら SUCCEEDED、false なら ABORTED を BT に返す
 - `server` は spin している間ずっと生きている必要がある（`main` のローカル変数でよい。`spin_thread.join()` より前に作る）
 
-## 2. 短い動作の変更前後
+## 2. 元の実行ファイルを残してスキル版を足す（ファイルの分け方）
 
-**変更前**（crane_x7_examples 風）:
+元のファイルにクラスと `main` が同居していたら、クラスをヘッダに移し、`main` を2つ用意する。
+
+```
+src/pose_groupstate.cpp           元のファイル。クラスを取り除き、ヘッダを include して main だけ残す
+include/my_pkg/pose_groupstate.hpp  クラス（動作の中身）。元の関数に加えて run / stop を持つ
+src/pose_groupstate_server.cpp    新しいファイル。ヘッダを include して、スキル版の main を書く
+```
+
+```cpp
+// include/my_pkg/pose_groupstate.hpp（動作の中身。両方の main から使う）
+#pragma once
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+#include "manipulator_bt/skill_server.hpp"
+#include "moveit/move_group_interface/move_group_interface.hpp"
+
+class PoseGroupstate
+{
+public:
+  explicit PoseGroupstate(rclcpp::Node::SharedPtr node);   // 元のコンストラクタのまま
+
+  // 元からある関数。結果を捨てていたら bool を返すように変える（元の main は無視すればよい）
+  bool move_arm_to_named_pose(const std::string & name);
+
+  // スキル版が使う。元の main が並べていた順番を、取り消しを確かめながら実行する
+  bool run(manipulator_bt::SkillServer::Context & context);
+  void stop();
+
+private:
+  std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group_arm_;
+};
+```
+
+元の `main` は、今までどおりの順に関数を呼ぶ（起動時の home 移動なども残す）。スキル版の `main` は
+`SkillServer` を作って goal を待つ。どちらも同じクラスを使うので、動作の中身は1か所だけ。
+
+ヘッダにせず、クラスを1つの `.cpp` に置いて両方の実行ファイルでコンパイルしてもよい（小さいノードならその方が簡単）。
+いずれにしても **元の実行ファイル名と動きは変えない**。
+
+## 3. 短い動作: 元と、スキル版の main
+
+**元の実行ファイル**（crane_x7_examples 風。動きは変えずに残す）:
 
 ```cpp
 int main(int argc, char ** argv)
@@ -58,7 +103,7 @@ int main(int argc, char ** argv)
 }
 ```
 
-**変更後**:
+**スキル版の実行ファイル**（新しく足す `home_server.cpp`）:
 
 ```cpp
 int main(int argc, char ** argv)
@@ -92,7 +137,7 @@ int main(int argc, char ** argv)
 
 `MoveGroupInterface` は spin が回っている状態で作る（元の例と同じく、spin のスレッドを先に立てる）。
 
-## 3. 手順が多い動作
+## 4. 手順が多い動作
 
 元の `main` に並んでいた動作を、「名前と関数の組」の列にする。
 
@@ -134,10 +179,11 @@ void stop()
 元の補助関数（`move_arm_to_pose` など）が `void` で `move()` の結果を捨てていたら、
 `bool` を返すように変える（`return static_cast<bool>(arm_->move());`）。
 
-## 4. 動き続けるノード（タイマーで追従など）
+## 5. 動き続けるノード（タイマーで追従など）
 
-タイマーのコールバックで「見る → 判断 → 動く」を繰り返していたノードは、そのループを `run` の中に移し、
-**終わる条件** を足す。タイマーは削除する（BT に呼ばれていないときは動かない）。
+タイマーのコールバックで「見る → 判断 → 動く」を繰り返していたノードは、そのループをクラスの `run` に書き、
+**終わる条件** を足す。「見る」「判断する」「動く」はクラスの関数に分け、元のタイマーのコールバックと `run` の両方から呼ぶ。
+元の実行ファイルはタイマーで動き続けるまま残し、スキル版の実行ファイルにはタイマーを作らない（BT に呼ばれていないときは動かない）。
 
 ```cpp
 bool run(SkillServer::Context & context)
@@ -179,7 +225,7 @@ bool run(SkillServer::Context & context)
 「動かなくてよい」と判断する仕組みがあるなら、`run` の始めでその記憶を捨てる
 （前回の goal のあとに別のスキルがアームを動かしているかもしれないため）。
 
-## 5. ビルドの設定
+## 6. ビルドの設定
 
 `CMakeLists.txt`:
 
@@ -188,14 +234,24 @@ find_package(manipulator_bt REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(rclcpp REQUIRED)
 
-add_executable(home_server src/home_server.cpp)
-target_compile_features(home_server PUBLIC cxx_std_17)
-target_link_libraries(home_server
+# 元の実行ファイル（設定はそのまま。クラスをヘッダに移したら include を足す）
+add_executable(pose_groupstate src/pose_groupstate.cpp)
+target_include_directories(pose_groupstate PRIVATE include)
+...
+
+# スキル版の実行ファイル（足す）
+add_executable(pose_groupstate_server src/pose_groupstate_server.cpp)
+target_include_directories(pose_groupstate_server PRIVATE include)
+target_compile_features(pose_groupstate_server PUBLIC cxx_std_17)
+target_link_libraries(pose_groupstate_server
   manipulator_bt::skill_server
   moveit_ros_planning_interface::moveit_move_group_interface
   rclcpp::rclcpp)
-install(TARGETS home_server DESTINATION lib/${PROJECT_NAME})
+install(TARGETS pose_groupstate pose_groupstate_server DESTINATION lib/${PROJECT_NAME})
 ```
+
+クラスのヘッダが `manipulator_bt/skill_server.hpp` を include するなら、元の実行ファイルも
+`manipulator_bt::skill_server` をリンクする（ヘッダだけのライブラリなので、元の動きには影響しない）。
 
 `package.xml`:
 
@@ -207,7 +263,7 @@ install(TARGETS home_server DESTINATION lib/${PROJECT_NAME})
 
 `manipulator_bt::skill_server` をリンクすれば、`rclcpp_action` と `manipulator_bt_msgs` も付いてくる。
 
-## 6. launch
+## 7. launch
 
 ```python
 from crane_x7_description.robot_description_loader import RobotDescriptionLoader
@@ -218,7 +274,7 @@ moveit_config.robot_description = {'robot_description': RobotDescriptionLoader()
 
 Node(
     package='my_package',
-    executable='home_server',
+    executable='pose_groupstate_server',   # スキル版の実行ファイル
     output='screen',
     parameters=[moveit_config.to_dict(), {'settle_time': 1.5}],
 )

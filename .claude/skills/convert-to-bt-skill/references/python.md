@@ -1,4 +1,4 @@
-# Python（MoveItPy）の書き換え方
+# Python（MoveItPy）でスキル版を足す
 
 完成形のサンプル: manipulator_BehaviorTreeController の `examples/python/template/`
 （`crane_x7_bt_template_py/home.py`、`pick_and_place.py`、`setup.py`、`launch/bt.launch.py`、`config/moveit_py.yaml`）。
@@ -7,11 +7,12 @@
 ## 目次
 
 1. SkillServer の使い方
-2. 短い動作（1手で終わる）の変更前後
-3. 手順が多い動作
-4. 動き続けるノード（タイマーで追従など）
-5. ビルドの設定
-6. launch
+2. 元の実行ファイルを残してスキル版を足す（ファイルの分け方）
+3. 短い動作（1手で終わる）: 元と、スキル版の main
+4. 手順が多い動作
+5. 動き続けるノード（タイマーで追従など）
+6. ビルドの設定
+7. launch
 
 ## 1. SkillServer の使い方
 
@@ -35,9 +36,52 @@ SkillServer(node, 'スキルの名前', run, stop)   # 木の action_name。ア�
 - 実行中に届いた goal は拒否される。`run` が投げた例外は ABORTED として返る
 - `run` が返ったとき、取り消し中なら CANCELED、True なら SUCCEEDED、False なら ABORTED を BT に返す
 
-## 2. 短い動作の変更前後
+## 2. 元の実行ファイルを残してスキル版を足す（ファイルの分け方）
 
-**変更前**（crane_x7_examples_py 風）:
+元のモジュールはそのまま残し、スキル版の `main` だけを持つモジュールを足す。動作の中身（クラス）は元のモジュールに置いたまま、
+スキル版から import して使う。
+
+```
+my_pkg/pick_and_place.py          元のモジュール。クラスと元の main を残す。クラスに run / stop を足す
+my_pkg/pick_and_place_server.py   新しいモジュール。元のクラスを import して、スキル版の main を書く
+```
+
+```python
+# my_pkg/pick_and_place_server.py（スキル版。新しく足す）
+from manipulator_bt_py import SkillServer
+import rclpy
+from rclpy.executors import MultiThreadedExecutor
+
+from my_pkg.pick_and_place import PickAndPlace   # 動作の中身は元のモジュールのクラス
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = rclpy.create_node('pick_and_place_server')
+    controller = PickAndPlace()
+    SkillServer(node, 'pick_and_place', controller.run, controller.stop)
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
+    try:
+        executor.spin()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        rclpy.try_shutdown()
+```
+
+元のモジュールで変えてよいのは、次のように **元の main の動きが変わらない** ことだけ:
+
+- クラスに `run(context)` と `stop()` を足す
+- 補助関数（`move_arm_to_pose` など）が結果を捨てていたら、`True` / `False` を返すようにする（元の main は戻り値を無視すればよい）
+- MoveItPy のノード名を、元と別にできるよう引数にする（例: `PickAndPlace(node_name='pick_and_place_server_moveit')`。省略時は元の名前）
+
+元の `main` に動作の順番が直接書かれていたら、その順番をクラスの関数に移し、元の `main` からもそれを呼ぶようにしてよい。
+ただし起動時の home 移動なども含めて、**元の実行ファイルの動きと名前は変えない**。
+
+## 3. 短い動作: 元と、スキル版の main
+
+**元の実行ファイル**（crane_x7_examples_py 風。動きは変えずに残す）:
 
 ```python
 def main(args=None):
@@ -55,7 +99,7 @@ def main(args=None):
     rclpy.shutdown()
 ```
 
-**変更後**:
+**スキル版の実行ファイル**（新しく足す。小さいノードなら中身ごと1つのファイルに書いてもよい）:
 
 ```python
 from manipulator_bt_py import SkillServer
@@ -101,7 +145,7 @@ def main(args=None):
 crane_x7_examples_py の `plan_and_execute` は結果を返さないので、そのまま使わず、
 `plan()` → `canceled()` の確認 → `execute()` → `.status == 'SUCCEEDED'` の形に置き換える。
 
-## 3. 手順が多い動作
+## 4. 手順が多い動作
 
 ```python
 def run(self, context):
@@ -135,10 +179,12 @@ def _plan_and_execute(self, component, params):
 
 元の補助関数が結果を捨てていたら、`True` / `False` を返すように変える。
 
-## 4. 動き続けるノード（タイマーで追従など）
+## 5. 動き続けるノード（タイマーで追従など）
 
-`create_timer` で「見る → 判断 → 動く」を繰り返していたノードは、そのループを `run` の中に移し、
-**終わる条件** を足す。タイマーは削除する（BT に呼ばれていないときは動かない）。
+`create_timer` で「見る → 判断 → 動く」を繰り返していたノードは、そのループをクラスの `run` に書き、
+**終わる条件** を足す。「見る」「判断する」「動く」はクラスの関数に分け、元のタイマーのコールバックと `run` の両方から呼ぶ。
+元の実行ファイルはタイマーで動き続けるまま残す。スキル版ではタイマーを作らない（BT に呼ばれていないときは動かない）。
+タイマーを作るのが元のクラスのコンストラクタなら、引数（例: `use_timer=True`）で切り替えられるようにし、スキル版は `False` で作る。
 
 ```python
 def run(self, context):
@@ -170,14 +216,15 @@ def run(self, context):
 `settle_time`、`lost_timeout`、`control_period` はノードのパラメータにする。
 TF を読むなら、TransformListener は `spin_thread=True` で作ると、動作中も TF を受け取り続けられる。
 
-## 5. ビルドの設定
+## 6. ビルドの設定
 
-`setup.py` の `entry_points`:
+`setup.py` の `entry_points`（元の実行ファイルは残し、スキル版を足す）:
 
 ```python
 entry_points={
     'console_scripts': [
-        'home_server = my_package.home:main',
+        'pick_and_place = my_pkg.pick_and_place:main',                 # 元のまま
+        'pick_and_place_server = my_pkg.pick_and_place_server:main',   # 足す
     ],
 },
 ```
@@ -190,7 +237,7 @@ entry_points={
 <exec_depend>rclpy</exec_depend>
 ```
 
-## 6. launch
+## 7. launch
 
 ```python
 moveit_config = (
@@ -202,7 +249,7 @@ moveit_config.robot_description = {'robot_description': RobotDescriptionLoader()
 
 Node(
     package='my_package',
-    executable='home_server',
+    executable='pick_and_place_server',   # スキル版の実行ファイル
     output='screen',
     parameters=[moveit_config.to_dict(), {'settle_time': 1.5}],
 )
