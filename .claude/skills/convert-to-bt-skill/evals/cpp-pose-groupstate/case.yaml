@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: cpp-pose-groupstate
+expected_outcome: |
+  pose_groupstate.cpp が SkillServer（manipulator_bt/skill_server.hpp）を使うスキルになり、MultiThreadedExecutor で回り、home → vertical → home の手順を区切りごとに取り消しを確かめながら実行し、stop で arm を止める。起動しただけでは動かない。CMakeLists.txt が manipulator_bt::skill_server をリンクし、package.xml が manipulator_bt に依存する。
+context:
+  scaffold_script: place-files.sh

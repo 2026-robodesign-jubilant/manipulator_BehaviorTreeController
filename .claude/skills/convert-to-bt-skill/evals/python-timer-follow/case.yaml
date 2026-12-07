@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: python-timer-follow
+expected_outcome: |
+  follow_marker.py のタイマーが無くなり、追従のループが SkillServer の run の中に移る。一定時間動かずに済んだら成功、マーカを一定時間見失ったら失敗のように終わる条件があり、その時間はパラメータで変えられる。ループの中で取り消しを確かめ、run の始めに前回の目標の記憶を捨てる。起動時に home へ動く処理は無い。MultiThreadedExecutor で回り、stop は stop_execution を呼ぶ。
+context:
+  scaffold_script: place-files.sh
