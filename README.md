@@ -109,6 +109,10 @@ SkillServer(node, 'home', run, stop)
 
 木からは、どちらも `<RunSkill action_name="home"/>` で呼ぶ。詳しい手順は [docs/usage.md](docs/usage.md)。
 
+Claude Code を使っているなら、このリポジトリにある Claude Code のスキル
+[convert-to-bt-skill](.claude/skills/convert-to-bt-skill/SKILL.md) に、既存のノードを書き換えさせられる
+（「このノードを BT から呼べるスキルにして」と頼むと使われる）。
+
 ## 木を書く
 
 [examples/cpp/template/trees/pick_and_home.xml](examples/cpp/template/trees/pick_and_home.xml)

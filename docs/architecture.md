@@ -9,6 +9,11 @@ manipulator_BehaviorTreeController/
 ├── README.md                     リポジトリの入口。最小の例の動かし方、構成、パラメータ
 ├── LICENSE                       Apache License 2.0
 ├── deps.repos                    単体でビルドするときに取り込む依存（crane_x7_ros、crane_x7_description）
+├── .claude/skills/convert-to-bt-skill/   Claude Code のスキル。既存のノードをこの BT のスキルに書き換える手順
+│   ├── SKILL.md                  手順の本体（決まり、4か所の変更、落とし穴、報告のしかた）
+│   └── references/
+│       ├── cpp.md                C++（MoveGroupInterface）の書き換え方
+│       └── python.md             Python（MoveItPy）の書き換え方
 ├── docs/
 │   ├── usage.md                  使い方。単一ノードをスキルにする手順（C++ / Python の比較つき）
 │   └── architecture.md           仕組み（このファイル）
