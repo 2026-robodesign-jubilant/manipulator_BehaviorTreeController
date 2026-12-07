@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>manipulator_bt_crane_x7</name>
+  <name>crane_x7_bt_template</name>
   <version>0.2.0</version>
   <description>CRANE-X7 の pick and place と home を BT で切り替える最小の例（C++）</description>
   <maintainer email="arukahole137@gmail.com">YamamotoSoya</maintainer>

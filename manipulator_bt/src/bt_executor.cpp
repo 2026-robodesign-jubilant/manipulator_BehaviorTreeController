@@ -17,6 +17,9 @@
 // - BT ノード RunSkill を登録する。スキルはこれで名前を指定して呼ぶ
 // - topic bt/mode（std_msgs/String）を Blackboard の {mode} に書く。
 //   木の中で Switch などに使い、外から動作を切り替える
+// - パラメータ bool_inputs / float_inputs に並べた名前の topic を、同じ名前の
+//   Blackboard の変数に書く（外部の変数）。例: bool_inputs: [pause] なら
+//   topic bt/pause（std_msgs/Bool）を {pause} に書く。木の中で条件に使う
 // - Ctrl-C を受けたら木を halt し、動作中のスキルを取り消してから終わる
 
 #include <atomic>
@@ -25,12 +28,15 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "behaviortree_cpp/bt_factory.h"
 #include "behaviortree_cpp/loggers/groot2_publisher.h"
 #include "manipulator_bt/resource_lock.hpp"
 #include "manipulator_bt/run_skill_node.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "std_msgs/msg/bool.hpp"
+#include "std_msgs/msg/float64.hpp"
 #include "std_msgs/msg/string.hpp"
 
 namespace
@@ -62,6 +68,11 @@ int main(int argc, char ** argv)
   const auto release_timeout = node->declare_parameter<double>("release_timeout", 5.0);
   // 0 なら Groot2 への配信をしない
   const auto groot_port = node->declare_parameter<int>("groot_port", 1667);
+  // 外部の変数。名前ごとに topic bt/<名前> を購読し、Blackboard の {名前} に書く
+  const auto bool_inputs = node->declare_parameter<std::vector<std::string>>(
+    "bool_inputs", std::vector<std::string>{});
+  const auto float_inputs = node->declare_parameter<std::vector<std::string>>(
+    "float_inputs", std::vector<std::string>{});
 
   if (tree_file.empty()) {
     RCLCPP_FATAL(node->get_logger(), "tree_file パラメータで木の XML を指定すること");
@@ -85,6 +96,26 @@ int main(int argc, char ** argv)
         blackboard->set<std::string>("mode", msg->data);
       }
     });
+
+  // 外部の変数。topic が届くまでは false / 0.0
+  std::vector<rclcpp::SubscriptionBase::SharedPtr> input_subs;
+  for (const auto & name : bool_inputs) {
+    blackboard->set<bool>(name, false);
+    input_subs.push_back(node->create_subscription<std_msgs::msg::Bool>(
+      "bt/" + name, 10, [&, name](std_msgs::msg::Bool::ConstSharedPtr msg) {
+        if (msg->data != blackboard->get<bool>(name)) {
+          RCLCPP_INFO(node->get_logger(), "%s: %s", name.c_str(), msg->data ? "true" : "false");
+        }
+        blackboard->set<bool>(name, msg->data);
+      }));
+  }
+  for (const auto & name : float_inputs) {
+    blackboard->set<double>(name, 0.0);
+    input_subs.push_back(node->create_subscription<std_msgs::msg::Float64>(
+      "bt/" + name, 10, [&, name](std_msgs::msg::Float64::ConstSharedPtr msg) {
+        blackboard->set<double>(name, msg->data);
+      }));
+  }
 
   BT::Tree tree = factory.createTreeFromFile(tree_file, blackboard);
   RCLCPP_INFO(

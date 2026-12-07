@@ -32,7 +32,7 @@ from moveit_configs_utils import MoveItConfigsBuilder
 
 
 def generate_launch_description():
-    share = get_package_share_directory('manipulator_bt_crane_x7')
+    share = get_package_share_directory('crane_x7_bt_template')
     args = [
         DeclareLaunchArgument(
             'tree_file',
@@ -51,7 +51,7 @@ def generate_launch_description():
 
     skills = [
         Node(
-            package='manipulator_bt_crane_x7',
+            package='crane_x7_bt_template',
             executable=executable,
             output='screen',
             parameters=[moveit_config.to_dict()],

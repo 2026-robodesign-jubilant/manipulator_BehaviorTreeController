@@ -23,7 +23,7 @@ manipulator_BehaviorTreeController/
 │   ├── package.xml
 │   ├── CMakeLists.txt            bt_executor と、ヘッダだけのライブラリ skill_server をビルド・公開する
 │   ├── src/
-│   │   └── bt_executor.cpp       木を読み込んで回すノード。/bt/mode を {mode} に書き、Ctrl-C で取り消してから終わる
+│   │   └── bt_executor.cpp       木を読み込んで回すノード。/bt/mode と外部の変数を Blackboard に書き、Ctrl-C で取り消してから終わる
 │   └── include/manipulator_bt/
 │       ├── run_skill_node.hpp    BT ノード RunSkill。スキルを名前で呼び、halt されたら取り消す
 │       ├── resource_lock.hpp     資源（arm）の使用中を管理する。取り消しが終わるまで手放さない
@@ -38,42 +38,69 @@ manipulator_BehaviorTreeController/
 │       └── skill_server.py       Python 版の SkillServer。C++ 版と同じ動き
 │
 └── examples/                     ── サンプル（書き写して使う） ──
-    ├── cpp/manipulator_bt_crane_x7/          C++ 版（MoveGroupInterface。move_group に頼む）
-    │   ├── package.xml
-    │   ├── CMakeLists.txt        スキル2つをビルドし、manipulator_bt::skill_server をリンクする
-    │   ├── src/
-    │   │   ├── home_server.cpp           スキル home。いちばん短いスキルの例
-    │   │   └── pick_and_place_server.cpp スキル pick_and_place。crane_x7_examples の手順を9つの手順の列にしたもの
-    │   ├── trees/
-    │   │   └── pick_and_home.xml         木。{mode} が pick なら繰り返し、home なら戻って待つ
-    │   └── launch/
-    │       ├── bt.launch.py      スキル2つと bt_executor を起動（実機用。先に demo.launch.py を起動）
-    │       └── sim.launch.py     模擬ハードウェア、move_group、RViz、bt.launch.py をまとめて起動
+    ├── cpp/                      C++ 版（MoveGroupInterface。move_group に頼む）
+    │   ├── template/             基本: /bt/mode で pick と home を切り替える（パッケージ crane_x7_bt_template）
+    │   │   ├── package.xml
+    │   │   ├── CMakeLists.txt    スキル2つをビルドし、manipulator_bt::skill_server をリンクする
+    │   │   ├── src/
+    │   │   │   ├── home_server.cpp           スキル home。いちばん短いスキルの例
+    │   │   │   └── pick_and_place_server.cpp スキル pick_and_place。crane_x7_examples の手順を9つの手順の列にしたもの
+    │   │   ├── trees/
+    │   │   │   └── pick_and_home.xml         木。{mode} が pick なら繰り返し、home なら戻って待つ
+    │   │   └── launch/
+    │   │       ├── bt.launch.py  スキル2つと bt_executor を起動（実機用。先に demo.launch.py を起動）
+    │   │       └── sim.launch.py 模擬ハードウェア、move_group、RViz、bt.launch.py をまとめて起動
+    │   │
+    │   └── template_use_external/    外部の変数（キーボード入力）を使う（パッケージ crane_x7_bt_template_external）
+    │       ├── package.xml
+    │       ├── CMakeLists.txt    keyboard_input をビルドする。スキルは template のものを使うので無い
+    │       ├── src/
+    │       │   └── keyboard_input.cpp        キーで bt/pause、bt/stop（Bool）を切り替えて流す。BT とは関係ない普通のノード
+    │       ├── trees/
+    │       │   └── pick_with_pause_stop.xml  木。{pause} で区切りで止まり、{stop} で途中でも止める
+    │       └── launch/
+    │           ├── bt.launch.py  template のスキル2つと、bool_inputs: [pause, stop] を登録した bt_executor を起動
+    │           └── sim.launch.py template の sim.launch.py に、この bt.launch.py を渡して起動
     │
-    └── python/manipulator_bt_crane_x7_py/    Python 版（MoveItPy。各スキルが MoveIt を持つ）
-        ├── package.xml
-        ├── setup.py / setup.cfg  スキル2つを実行ファイル（pick_and_place_server、home_server）として登録する
-        ├── resource/manipulator_bt_crane_x7_py   ROS 2 にパッケージを登録するための空ファイル
-        ├── manipulator_bt_crane_x7_py/
-        │   ├── __init__.py
-        │   ├── home.py           スキル home（Python 版）
-        │   └── pick_and_place.py スキル pick_and_place（Python 版）。crane_x7_examples_py の手順と同じ
-        ├── config/
-        │   └── moveit_py.yaml    MoveItPy の設定（計画の方法、速度の倍率など）。crane_x7_examples_py のものと同じ
-        ├── trees/
-        │   └── pick_and_home.xml 木。C++ 版と同じ内容
-        └── launch/
-            ├── bt.launch.py      スキル2つと bt_executor を起動（実機用。先に crane_x7_control を起動）
-            └── sim.launch.py     模擬ハードウェアと bt.launch.py をまとめて起動
+    └── python/                   Python 版（MoveItPy。各スキルが MoveIt を持つ）
+        ├── template/             基本（パッケージ crane_x7_bt_template_py）
+        │   ├── package.xml
+        │   ├── setup.py / setup.cfg  スキル2つを実行ファイル（pick_and_place_server、home_server）として登録する
+        │   ├── resource/crane_x7_bt_template_py   ROS 2 にパッケージを登録するための空ファイル
+        │   ├── crane_x7_bt_template_py/
+        │   │   ├── __init__.py
+        │   │   ├── home.py       スキル home（Python 版）
+        │   │   └── pick_and_place.py スキル pick_and_place（Python 版）。crane_x7_examples_py の手順と同じ
+        │   ├── config/
+        │   │   └── moveit_py.yaml    MoveItPy の設定（計画の方法、速度の倍率など）。crane_x7_examples_py のものと同じ
+        │   ├── trees/
+        │   │   └── pick_and_home.xml 木。C++ 版と同じ内容
+        │   └── launch/
+        │       ├── bt.launch.py  スキル2つと bt_executor を起動（実機用。先に crane_x7_control を起動）
+        │       └── sim.launch.py 模擬ハードウェアと bt.launch.py をまとめて起動
+        │
+        └── template_use_external/    外部の変数（パッケージ crane_x7_bt_template_external_py）
+            ├── package.xml
+            ├── setup.py / setup.cfg  keyboard_input を実行ファイルとして登録する
+            ├── resource/crane_x7_bt_template_external_py   ROS 2 にパッケージを登録するための空ファイル
+            ├── crane_x7_bt_template_external_py/
+            │   ├── __init__.py
+            │   └── keyboard_input.py         キーで bt/pause、bt/stop を切り替えて流す（Python 版）
+            ├── trees/
+            │   └── pick_with_pause_stop.xml  木。C++ 版と同じ内容
+            └── launch/
+                ├── bt.launch.py  template のスキル2つ（Python 版）と、外部の変数を登録した bt_executor を起動
+                └── sim.launch.py template の sim.launch.py に、この bt.launch.py を渡して起動
 ```
 
 ### どのファイルを触るか
 
 | やりたいこと | 触るファイル |
 |---|---|
-| 動作の順番や分岐を変える | `examples/*/trees/pick_and_home.xml`（木） |
-| 新しいスキルを足す（C++） | `examples/cpp/.../src/` に cpp を足し、`CMakeLists.txt` と `launch/bt.launch.py` に追加 |
-| 新しいスキルを足す（Python） | `examples/python/.../manipulator_bt_crane_x7_py/` に py を足し、`setup.py` の `entry_points` と `launch/bt.launch.py` に追加 |
+| 動作の順番や分岐を変える | `examples/*/*/trees/` の木の XML |
+| 外部の変数を足す | `bt.launch.py` の `bool_inputs` / `float_inputs` に名前を足し、その topic（`bt/<名前>`）を流すノードを用意する |
+| 新しいスキルを足す（C++） | `examples/cpp/template/src/` に cpp を足し、`CMakeLists.txt` と `launch/bt.launch.py` に追加 |
+| 新しいスキルを足す（Python） | `examples/python/template/crane_x7_bt_template_py/` に py を足し、`setup.py` の `entry_points` と `launch/bt.launch.py` に追加 |
 | pick and place の位置を変える | `pick_and_place_server.cpp` または `pick_and_place.py` の定数（`PICK_X` など） |
 | BT の動き自体を変える（普段は触らない） | `manipulator_bt/`、`manipulator_bt_py/`、`manipulator_bt_msgs/` |
 
@@ -87,8 +114,10 @@ graph TB
     PY["manipulator_bt_py（Python）<br/>SkillServer（Python）"]
   end
   subgraph EX["サンプル（examples/）"]
-    CPP["cpp/manipulator_bt_crane_x7<br/>home_server / pick_and_place_server<br/>MoveGroupInterface"]
-    PYX["python/manipulator_bt_crane_x7_py<br/>home / pick_and_place<br/>MoveItPy"]
+    CPP["cpp/template<br/>home_server / pick_and_place_server<br/>MoveGroupInterface"]
+    PYX["python/template<br/>home / pick_and_place<br/>MoveItPy"]
+    CPPE["cpp/template_use_external<br/>keyboard_input"]
+    PYXE["python/template_use_external<br/>keyboard_input"]
   end
   BTCPP["BehaviorTree.CPP v4（apt）"]
   CRANE["crane_x7_ros（deps.repos）"]
@@ -100,6 +129,8 @@ graph TB
   PYX --> PY
   CPP --> CRANE
   PYX --> CRANE
+  CPPE -. "スキルを借りる" .-> CPP
+  PYXE -. "スキルを借りる" .-> PYX
 ```
 
 | パッケージ | 中身 | 利用者が触るか |
@@ -107,17 +138,18 @@ graph TB
 | `manipulator_bt_msgs` | BT とスキルの約束（`RunSkill` アクション）。goal は空、成否はアクションの状態で返す | 触らない |
 | `manipulator_bt` | 木を回す `bt_executor`、スキルを呼ぶ BT ノード `RunSkill`、アームの使用中を管理する `ResourceLock`、C++ でスキルを書くための `SkillServer` | `SkillServer` を使う |
 | `manipulator_bt_py` | Python でスキルを書くための `SkillServer` | `SkillServer` を使う |
-| `examples/cpp/...` | C++ のスキル2つ、木、起動ファイル | 書き写して使う |
-| `examples/python/...` | Python のスキル2つ、木、起動ファイル | 書き写して使う |
+| `examples/*/template` | スキル2つ、木、起動ファイル（C++ / Python） | 書き写して使う |
+| `examples/*/template_use_external` | 外部の変数を流すノード、木、起動ファイル。スキルは template のもの | 書き写して使う |
 
 ## プロセスとデータの流れ
 
 ```mermaid
 graph LR
   PUB["ros2 topic pub"] -- "topic /bt/mode" --> EXE
+  KB["外部の変数を流すノード<br/>（例: keyboard_input）"] -- "topic bt/pause など" --> EXE
 
   subgraph EXE["bt_executor"]
-    BB[("Blackboard<br/>{mode}")]
+    BB[("Blackboard<br/>{mode} と外部の変数")]
     TREE["木<br/>pick_and_home.xml"]
     RS["RunSkill"]
     LOCK["ResourceLock<br/>arm の使用中"]
@@ -136,6 +168,7 @@ graph LR
 | 経路 | 種類 | 中身 |
 |---|---|---|
 | `/bt/mode` | topic（`std_msgs/String`） | 外からの切り替え。`bt_executor` が Blackboard の `{mode}` に書く |
+| `bt/<名前>` | topic（`std_msgs/Bool` / `Float64`） | 外部の変数。`bool_inputs` / `float_inputs` に書いた名前ごとに、`bt_executor` が `{名前}` に書く |
 | `RunSkill` | アクション | BT がスキルを呼ぶ。名前（`pick_and_place`、`home`）で区別する |
 | `FollowJointTrajectory` | アクション | MoveIt がコントローラに軌道を送る（crane_x7_ros の仕組み） |
 
@@ -143,11 +176,11 @@ graph LR
 
 ```mermaid
 graph TB
-  A["パラメータを読む<br/>tree_file / initial_mode など"] --> B["RunSkill を登録<br/>（ROS ノードと ResourceLock を渡す）"]
+  A["パラメータを読む<br/>tree_file / initial_mode<br/>bool_inputs / float_inputs など"] --> B["RunSkill を登録<br/>（ROS ノードと ResourceLock を渡す）"]
   B --> C["Blackboard に {mode} = initial_mode"]
-  C --> D["/bt/mode を購読"]
+  C --> D["/bt/mode と bt/&lt;名前&gt; を購読<br/>外部の変数は false / 0.0 で登録"]
   D --> E["XML から木を作る"]
-  E --> F["spin_all<br/>届いた結果と /bt/mode を処理"]
+  E --> F["spin_all<br/>届いた結果と topic を処理"]
   F --> G["tickOnce<br/>木を1回評価"]
   G --> H{"木が終わった?"}
   H -- いいえ --> I["sleep<br/>（結果が届けば早めに起きる）"] --> F

@@ -18,7 +18,7 @@ crane_x7_examples_py の pick_and_place を、BT から呼べるスキルにし�
 動作の手順は元の例と同じ。違うのは次の2点だけ:
   - main で1回動かす代わりに、goal が来るたびに run() を実行する
   - 手順の区切りごとに取り消されたかを確かめ、止める関数 stop() を用意する
-C++ 版は examples/cpp/manipulator_bt_crane_x7/src/pick_and_place_server.cpp。
+C++ 版は examples/cpp/template/src/pick_and_place_server.cpp。
 """
 
 import math

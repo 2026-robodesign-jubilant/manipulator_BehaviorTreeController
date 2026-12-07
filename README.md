@@ -18,8 +18,8 @@ ROS 2 Jazzy / [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CP
 
 ```bash
 # 実機なし（模擬ハードウェア）。C++ 版か Python 版のどちらか一方を起動する
-ros2 launch manipulator_bt_crane_x7 sim.launch.py use_rviz:=false   # C++
-ros2 launch manipulator_bt_crane_x7_py sim.launch.py                # Python
+ros2 launch crane_x7_bt_template sim.launch.py use_rviz:=false   # C++
+ros2 launch crane_x7_bt_template_py sim.launch.py                # Python
 
 # 別の端末で切り替える
 ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: pick}"   # pick and place を繰り返す
@@ -33,8 +33,8 @@ pick and place の途中で `home` に切り替えると、pick and place を取
 
 | | 先に起動するもの | そのあと |
 |---|---|---|
-| C++ 版 | `ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0`（move_group を含む） | `ros2 launch manipulator_bt_crane_x7 bt.launch.py` |
-| Python 版 | `ros2 launch crane_x7_control crane_x7_control.launch.py port_name:=/dev/ttyUSB0` | `ros2 launch manipulator_bt_crane_x7_py bt.launch.py` |
+| C++ 版 | `ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0`（move_group を含む） | `ros2 launch crane_x7_bt_template bt.launch.py` |
+| Python 版 | `ros2 launch crane_x7_control crane_x7_control.launch.py port_name:=/dev/ttyUSB0` | `ros2 launch crane_x7_bt_template_py bt.launch.py` |
 
 ## 構成
 
@@ -44,8 +44,12 @@ manipulator_BehaviorTreeController/
 ├── manipulator_bt/                      C++: bt_executor、RunSkill、ResourceLock、SkillServer
 ├── manipulator_bt_py/                   Python: SkillServer
 ├── examples/
-│   ├── cpp/manipulator_bt_crane_x7/     C++ のサンプル（MoveGroupInterface）
-│   └── python/manipulator_bt_crane_x7_py/  Python のサンプル（MoveItPy）
+│   ├── cpp/                         C++ のサンプル（MoveGroupInterface）
+│   │   ├── template/                基本: /bt/mode で pick と home を切り替える
+│   │   └── template_use_external/   外部の変数（キーボード入力）で止める
+│   └── python/                      Python のサンプル（MoveItPy）
+│       ├── template/
+│       └── template_use_external/
 ├── docs/
 └── deps.repos                           CRANE-X7（crane_x7_ros、crane_x7_description）
 ```
@@ -59,6 +63,19 @@ graph LR
   HM --> MV
   MV == FollowJointTrajectory ==> CTRL["CRANE-X7 のコントローラ"]
 ```
+
+## 外部の変数を使う例: キーボードで止める
+
+`template_use_external` は、別のノードが流している値（外部の変数）を木の判断に使う例。
+キーボードの `p` で `pause`（1回分を終えたところで止まる）、`s` で `stop`（途中でも止めて home へ戻る）を切り替える。
+スキルは template のものをそのまま使い、変数の登録（`bool_inputs`）と木だけが違う。
+
+```bash
+ros2 launch crane_x7_bt_template_external sim.launch.py use_rviz:=false   # C++（Python 版は _py）
+ros2 run crane_x7_bt_template_external keyboard_input                     # 別の端末で
+```
+
+詳しくは [docs/usage.md](docs/usage.md) の「外部の変数を使う」。
 
 ## スキルを書く
 
@@ -94,7 +111,7 @@ SkillServer(node, 'home', run, stop)
 
 ## 木を書く
 
-[examples/cpp/manipulator_bt_crane_x7/trees/pick_and_home.xml](examples/cpp/manipulator_bt_crane_x7/trees/pick_and_home.xml)
+[examples/cpp/template/trees/pick_and_home.xml](examples/cpp/template/trees/pick_and_home.xml)
 （Python 版も同じ木）:
 
 ```xml
@@ -138,6 +155,8 @@ crane_x7_examples を同時に動かす、など）はこの管理の外にあ�
 | `tick_rate_hz` | 10.0 | 木を評価する周期 |
 | `release_timeout` | 5.0 | 割り込んだスキルが止まるのを待つ上限 [s] |
 | `groot_port` | 1667 | [Groot2](https://www.behaviortree.dev/groot/) で実行中の木を見るときのポート。0 で無効 |
+| `bool_inputs` | `[]` | 外部の変数（true / false）の名前。topic `bt/<名前>`（`std_msgs/Bool`）を `{名前}` に書く |
+| `float_inputs` | `[]` | 外部の変数（数値）の名前。topic `bt/<名前>`（`std_msgs/Float64`）を `{名前}` に書く |
 
 ### RunSkill のポート
 

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  外部の変数（キーボード入力）で pick and place を止める木。
+
+    {pause} … true の間、pick and place を「1回終えたところで」止めて待つ（区切りで止まる）
+    {stop}  … true になったら、pick and place を「途中でも」打ち切って home へ戻り、待つ
+
+  {pause} と {stop} は、bt_executor の bool_inputs で登録した外部の変数。
+  topic bt/pause、bt/stop（std_msgs/Bool）の値が入る。キーボードで切り替える:
+    ros2 run <このパッケージ> keyboard_input
+
+  スキル（pick_and_place、home）は template のものをそのまま使う。
+  スキルは pause や stop のことを知らない。
+-->
+<root BTCPP_format="4" main_tree_to_execute="Main">
+
+  <BehaviorTree ID="Main">
+    <Sequence>
+      <RunSkill action_name="home"/>
+      <Repeat num_cycles="-1">
+        <Sequence>
+          <!-- pause: 区切りで止まる。1回分の pick and place を始める前にだけ確かめる -->
+          <Fallback>
+            <ScriptCondition code="pause == false"/>
+            <SubTree ID="WaitWhilePaused" _autoremap="true"/>
+          </Fallback>
+          <!-- stop: 途中でも止める。ReactiveSequence が毎 tick 確かめ、true になったら halt する -->
+          <Fallback>
+            <ReactiveSequence>
+              <ScriptCondition code="stop == false"/>
+              <RunSkill action_name="pick_and_place"/>
+            </ReactiveSequence>
+            <SubTree ID="StopAndWait" _autoremap="true"/>
+          </Fallback>
+        </Sequence>
+      </Repeat>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- {pause} が false に戻るまで待つ -->
+  <BehaviorTree ID="WaitWhilePaused">
+    <RetryUntilSuccessful num_attempts="-1">
+      <Sequence>
+        <Sleep msec="200"/>
+        <ScriptCondition code="pause == false"/>
+      </Sequence>
+    </RetryUntilSuccessful>
+  </BehaviorTree>
+
+  <!-- home へ戻り、{stop} が false に戻るまで待つ。
+       ReactiveSequence の外なので、home へ戻る途中で止められることはない -->
+  <BehaviorTree ID="StopAndWait">
+    <Sequence>
+      <RunSkill action_name="home"/>
+      <RetryUntilSuccessful num_attempts="-1">
+        <Sequence>
+          <Sleep msec="200"/>
+          <ScriptCondition code="stop == false"/>
+        </Sequence>
+      </RetryUntilSuccessful>
+    </Sequence>
+  </BehaviorTree>
+
+</root>

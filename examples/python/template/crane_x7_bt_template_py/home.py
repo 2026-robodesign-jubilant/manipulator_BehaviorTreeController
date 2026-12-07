@@ -16,7 +16,7 @@
 アームを SRDF の名前つき姿勢 home へ戻すスキル（Python 版）.
 
 いちばん短いスキルの例として、run と stop だけを書いている。
-C++ 版は examples/cpp/manipulator_bt_crane_x7/src/home_server.cpp。
+C++ 版は examples/cpp/template/src/home_server.cpp。
 """
 
 from manipulator_bt_py import SkillServer

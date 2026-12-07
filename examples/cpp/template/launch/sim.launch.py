@@ -15,7 +15,7 @@
 """
 実機なしで試す: 模擬ハードウェアの CRANE-X7、move_group、スキル、bt_executor を起動する.
 
-  ros2 launch manipulator_bt_crane_x7 sim.launch.py
+  ros2 launch crane_x7_bt_template sim.launch.py
   ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: pick}"
 
 demo.launch.py と同時に起動しないこと（controller_manager が衝突する）。
@@ -37,13 +37,19 @@ from moveit_configs_utils.launches import (
 
 
 def generate_launch_description():
-    share = get_package_share_directory('manipulator_bt_crane_x7')
+    share = get_package_share_directory('crane_x7_bt_template')
     args = [
         DeclareLaunchArgument(
             'use_rviz', default_value='true', description='RViz を出すか'),
         DeclareLaunchArgument(
             'initial_mode', default_value='home',
             description='起動直後の {mode}（pick / home）'),
+        DeclareLaunchArgument(
+            'bt_launch_file',
+            default_value=os.path.join(share, 'launch', 'bt.launch.py'),
+            description=(
+                'スキルと bt_executor を起動する launch。'
+                'template_use_external はここに自分の bt.launch.py を渡す')),
         DeclareLaunchArgument(
             'bt_delay', default_value='10.0',
             description=(
@@ -81,7 +87,7 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('use_rviz')))
 
     skills_and_bt = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'bt.launch.py')),
+        PythonLaunchDescriptionSource(LaunchConfiguration('bt_launch_file')),
         launch_arguments={
             'initial_mode': LaunchConfiguration('initial_mode')}.items(),
     )

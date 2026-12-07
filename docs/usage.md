@@ -19,6 +19,7 @@ crane_x7_examples のような「起動したら1回動いて終わる」単一�
 | スレッド | プログラムの中で同時に進む処理の流れ。1本なら1つずつ、2本なら同時に2つ進む | 「アームを動かす」と「取り消しを受ける」を同時に進めるために2本以上要る |
 | BT の tick | 木を1回評価すること。`bt_executor` が1秒に10回行う | ― |
 | BT の halt | 実行中のノードを止めること。`{mode}` が変わったときなどに起きる | halt された `RunSkill` が cancel を送る |
+| Blackboard | 木の中で使う変数の置き場所。XML では `{名前}` で読む | `bt_executor` が `{mode}` や外部の変数（`{pause}` など）を書く |
 
 ## 何が変わるか
 
@@ -171,7 +172,7 @@ find_package(manipulator_bt REQUIRED)
 target_link_libraries(home_server manipulator_bt::skill_server ...)
 ```
 
-完成形: [examples/cpp/manipulator_bt_crane_x7/src/home_server.cpp](../examples/cpp/manipulator_bt_crane_x7/src/home_server.cpp)
+完成形: [examples/cpp/template/src/home_server.cpp](../examples/cpp/template/src/home_server.cpp)
 
 ### 手順が多い動作（pick and place）
 
@@ -223,7 +224,7 @@ graph TB
 `SkillServer` は、`run` が false を返したときに「取り消し中だったか」を見て、
 取り消し中なら CANCELED、そうでなければ ABORTED を BT に返す。
 
-完成形: [examples/cpp/manipulator_bt_crane_x7/src/pick_and_place_server.cpp](../examples/cpp/manipulator_bt_crane_x7/src/pick_and_place_server.cpp)
+完成形: [examples/cpp/template/src/pick_and_place_server.cpp](../examples/cpp/template/src/pick_and_place_server.cpp)
 
 ## Python の場合
 
@@ -274,7 +275,7 @@ move_group は要らない。
      rclpy.shutdown()
 ```
 
-完成形: [examples/python/manipulator_bt_crane_x7_py/manipulator_bt_crane_x7_py/home.py](../examples/python/manipulator_bt_crane_x7_py/manipulator_bt_crane_x7_py/home.py)
+完成形: [examples/python/template/crane_x7_bt_template_py/home.py](../examples/python/template/crane_x7_bt_template_py/home.py)
 
 C++ 版と Python 版で、同じ役割のコードの対応:
 
@@ -321,7 +322,7 @@ finally:
     self.arm.set_path_constraints(Constraints())   # Jazzy には clear_path_constraints が無い
 ```
 
-完成形: [examples/python/manipulator_bt_crane_x7_py/manipulator_bt_crane_x7_py/pick_and_place.py](../examples/python/manipulator_bt_crane_x7_py/manipulator_bt_crane_x7_py/pick_and_place.py)
+完成形: [examples/python/template/crane_x7_bt_template_py/pick_and_place.py](../examples/python/template/crane_x7_bt_template_py/pick_and_place.py)
 
 ## C++ 版と Python 版の違い
 
@@ -453,18 +454,243 @@ graph LR
 6. ビルドの設定に足す（C++ は `CMakeLists.txt`、Python は `setup.py` の `entry_points`）と、起動ファイルで起動する
 7. 木に `<RunSkill action_name="スキルの名前"/>` と書く
 
+## 外部の変数を使う（template_use_external）
+
+ここまでの例では、外から木に入る値は `/bt/mode`（文字列）だけだった。ここでは、
+**別のノードが流している値（外部の変数）を、木の中の判断に使う**例を示す。
+
+例として、キーボードで2つの値を切り替える。
+
+| キー | 外部の変数 | 木の動き |
+|---|---|---|
+| `p` | `pause`（true / false） | true の間、pick and place を **1回終えたところで** 止めて待つ（区切りで止まる） |
+| `s` | `stop`（true / false） | true になったら、pick and place を **途中でも** 打ち切って home へ戻り、待つ |
+
+サンプル: [examples/cpp/template_use_external](../examples/cpp/template_use_external)（C++）、
+[examples/python/template_use_external](../examples/python/template_use_external)（Python）
+
+### 3つの役割
+
+```mermaid
+graph LR
+  KB["keyboard_input<br/>（外部の変数を流すノード）<br/>BT とは関係ない普通のノード"]
+  subgraph EXE["bt_executor"]
+    BB[("Blackboard<br/>{pause} {stop}")]
+    TREE["木<br/>pick_with_pause_stop.xml<br/>pause == false ?<br/>stop == false ?"]
+    BB --> TREE
+  end
+  SK["スキル<br/>pick_and_place / home<br/>template のものをそのまま使う"]
+  KB -- "topic bt/pause<br/>topic bt/stop<br/>（std_msgs/Bool）" --> BB
+  TREE == "RunSkill<br/>やって・やめて" ==> SK
+```
+
+| 役割 | 何をするか | template からの変更 |
+|---|---|---|
+| 外部の変数を流すノード（`keyboard_input`） | キーを読んで、`bt/pause`、`bt/stop` に true / false を流す | 新しく書く（BT とは関係のない、普通の publisher） |
+| BT（`bt_executor` と木） | 外部の変数を Blackboard に登録し、木の中で条件として使う | `bool_inputs` で変数を登録し、木を書く |
+| スキル（`pick_and_place`、`home`） | 頼まれた動作をする | **なし**（template のものをそのまま起動している） |
+
+スキルは `pause` や `stop` のことを知らない。BT に「やめて」と言われたら `stop()` で止まるだけ。
+
+### BT を使わない場合との比較
+
+同じことを BT なしの単一ノードで書くと、判断と割り込みが動作のコードの中に入り込む。
+
+**BT なし**（Python、要点だけ）:
+
+```python
+class Worker(Node):
+    def __init__(self):
+        super().__init__('worker')
+        self.pause = False
+        self.stop = False
+        self.create_subscription(Bool, 'bt/pause', self.on_pause, 10)
+        self.create_subscription(Bool, 'bt/stop', self.on_stop, 10)
+
+    def on_pause(self, msg):
+        self.pause = msg.data
+
+    def on_stop(self, msg):
+        self.stop = msg.data
+        if self.stop:
+            execution_manager.stop_execution()     # ③ 動いている最中なら止める
+
+    def loop(self):                                 # 別スレッドで回す
+        self.move_home()
+        while rclpy.ok():
+            while self.pause:                       # ① 区切りで止まって待つ
+                time.sleep(0.2)
+            for step in self.pick_and_place_steps:
+                if self.stop:                       # ② 手順ごとに確かめる
+                    break
+                step()
+            if self.stop:                           # ③ 打ち切ったら home へ戻って待つ
+                self.move_home()
+                while self.stop:
+                    time.sleep(0.2)
+```
+
+**BT あり**（変数の登録と、木）:
+
+```python
+# launch/bt.launch.py（bt_executor のパラメータ）
+parameters=[{
+    'tree_file': os.path.join(share, 'trees', 'pick_with_pause_stop.xml'),
+    'bool_inputs': ['pause', 'stop'],   # topic bt/pause、bt/stop を {pause}、{stop} に入れる
+}],
+```
+
+```xml
+<!-- trees/pick_with_pause_stop.xml -->
+<Sequence>
+  <RunSkill action_name="home"/>
+  <Repeat num_cycles="-1">
+    <Sequence>
+      <!-- ① 区切りで止まる -->
+      <Fallback>
+        <ScriptCondition code="pause == false"/>
+        <SubTree ID="WaitWhilePaused" _autoremap="true"/>
+      </Fallback>
+      <!-- ②③ 途中でも止める -->
+      <Fallback>
+        <ReactiveSequence>
+          <ScriptCondition code="stop == false"/>
+          <RunSkill action_name="pick_and_place"/>
+        </ReactiveSequence>
+        <SubTree ID="StopAndWait" _autoremap="true"/>
+      </Fallback>
+    </Sequence>
+  </Repeat>
+</Sequence>
+```
+
+| | BT なし | BT あり |
+|---|---|---|
+| 外部の変数を受け取る | 動作のノードが自分で購読する | `bool_inputs` に名前を書くだけ（`bt_executor` が購読して `{pause}` に入れる） |
+| ① 区切りで止まる | `while self.pause: sleep` | `ScriptCondition pause == false` + `Fallback` + 待つサブツリー |
+| ② 動作中も確かめる | 手順ごとに `if self.stop` を書く | `ReactiveSequence` が毎 tick 確かめる |
+| ③ 途中で打ち切る | `stop_execution()` を自分で呼び、ループを抜ける | `ReactiveSequence` が halt → `RunSkill` が取り消す → スキルの `stop()` |
+| 打ち切ったあと | `move_home()` と待つ処理を書く | `StopAndWait` サブツリー |
+| 動作のコード | 外部の変数の処理と混ざる | 外部の変数を知らない（template のまま） |
+
+### 木の形
+
+```mermaid
+graph TB
+  S0["Sequence"] --> H0["RunSkill home"]
+  S0 --> REP["Repeat（無限）"]
+  REP --> S1["Sequence"]
+  S1 --> F1["Fallback<br/>① 区切りで止まる"]
+  F1 --> C1["ScriptCondition<br/>pause == false"]
+  F1 --> W1["WaitWhilePaused<br/>pause が false に戻るまで待つ"]
+  S1 --> F2["Fallback<br/>②③ 途中でも止める"]
+  F2 --> RS["ReactiveSequence<br/>毎 tick 先頭から確かめる"]
+  RS --> C2["ScriptCondition<br/>stop == false"]
+  RS --> P["RunSkill pick_and_place"]
+  F2 --> W2["StopAndWait<br/>home へ戻り、stop が false に戻るまで待つ"]
+```
+
+- **`Fallback` + 条件**: 条件が true（止める必要がない）なら次へ進み、false なら右の子（待つ）を実行する。条件は pick and place を **始める前に1回だけ** 確かめるので、動作の途中では止まらない
+- **`ReactiveSequence` + 条件**: 子が動いている間も、**毎 tick 先頭の条件から確かめ直す**。条件が false になると、動いている `RunSkill` を halt する
+
+### pause と stop を切り替えたときの流れ
+
+```mermaid
+sequenceDiagram
+  participant K as keyboard_input
+  participant BT as 木
+  participant P as pick_and_place スキル
+  participant H as home スキル
+
+  Note over BT,P: pick and place の途中
+  K->>BT: p（pause = true）
+  Note over BT: いまの pick and place はそのまま続ける
+  P-->>BT: 成功（1回分が終わった）
+  BT->>BT: pause == false ? → false
+  Note over BT: WaitWhilePaused で待つ（アームは止まったまま）
+  K->>BT: p（pause = false）
+  BT->>P: 次の pick and place
+  K->>BT: s（stop = true）
+  BT->>P: halt → 取り消し（途中でも止める）
+  P-->>BT: 取り消した
+  BT->>H: home
+  H-->>BT: 成功
+  Note over BT: StopAndWait で待つ
+  K->>BT: s（stop = false）
+  BT->>P: pick and place を再開
+```
+
+シミュレーションでは、C++ 版・Python 版とも次のとおり動くことを確認している。
+
+- `pause` を true にしても、動作中の pick and place は最後まで終わり、そこで止まる。false に戻すと再開する
+- `stop` を true にすると、pick and place が途中でも 0.04 秒ほどで止まり、home へ戻って待つ。false に戻すと再開する
+
+### 外部の変数の登録のしかた
+
+`bt_executor` のパラメータに、変数の名前を並べる。
+
+| パラメータ | topic | 型 | Blackboard の変数 | 届く前の値 |
+|---|---|---|---|---|
+| `bool_inputs: [pause, stop]` | `bt/pause`、`bt/stop` | `std_msgs/Bool` | `{pause}`、`{stop}` | `false` |
+| `float_inputs: [speed]` | `bt/speed` | `std_msgs/Float64` | `{speed}` | `0.0` |
+
+- topic の名前は `bt/<変数名>` に決まっている。別の名前で流しているノードを使うときは、起動時に付け替える
+  （例: `ros2 run my_pkg my_node --ros-args -r /my_value:=/bt/speed`）
+- `{変数}` には、最後に届いた値が入っている。木は1秒に10回それを見て判断する
+- 外部の変数を流すノードは、0.5 秒ごとなどに今の値を流し直すとよい。`bt_executor` を後から
+  起動しても、すぐに今の値が入る（`keyboard_input` はそうしている）
+
+### 木の中での条件の書き方
+
+`ScriptCondition` の `code` に、変数を使った式を書く。式が true なら SUCCESS、false なら FAILURE になる。
+
+| 書きたい条件 | `code` |
+|---|---|
+| `pause` が false | `pause == false` |
+| `speed` が 0.5 以上 | `speed >= 0.5` |
+| `speed` が 0.5 未満 | `speed &lt; 0.5`（XML の中では `<` を `&lt;` と書く） |
+| 両方 | `pause == false &amp;&amp; speed >= 0.5`（`&&` は `&amp;&amp;` と書く） |
+
+書くときの注意:
+
+- **止めたくない動作は `ReactiveSequence` の外に置く。** 中に置いたものは、条件が崩れると
+  途中で止められる。`StopAndWait` の home を外に置いているのはそのため
+- **待つ処理（`RetryUntilSuccessful`）の中には `Sleep` を入れる。** 入れないと、条件が満たされ
+  ない間、1回の tick の中で回り続けて topic の受信が止まる
+
+### 外部の変数を動作の中身に使いたいとき
+
+外部の変数で「どの動作をするか・いつ止めるか」を決めるのは BT の仕事。一方、「値によって
+動き方を変える」（速さを変える、角度を変えるなど）ときは、**スキルが自分で topic を購読する**。
+BT は関わらない。
+
+```python
+# スキルの中（例: 速さを外部の変数で変える）
+self.create_subscription(Float64, 'bt/speed', self.on_speed, 10)
+
+def run(context):
+    params.max_velocity_scaling_factor = self.speed
+    ...
+```
+
+`RunSkill` の goal は空なので、BT からスキルに値を渡す手段は無い。
+
 ## 動かす
 
 ```bash
-# C++ 版（模擬ハードウェア）
-ros2 launch manipulator_bt_crane_x7 sim.launch.py
-
-# Python 版（模擬ハードウェア）
-ros2 launch manipulator_bt_crane_x7_py sim.launch.py
-
-# 切り替え（別の端末で）
-ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: pick}"
+# template（/bt/mode で pick と home を切り替える）
+ros2 launch crane_x7_bt_template sim.launch.py         # C++ 版（模擬ハードウェア）
+ros2 launch crane_x7_bt_template_py sim.launch.py      # Python 版（模擬ハードウェア）
+ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: pick}"   # 別の端末で
 ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: home}"
+
+# template_use_external（キーボードで pause と stop を切り替える）
+ros2 launch crane_x7_bt_template_external sim.launch.py      # C++ 版（模擬ハードウェア）
+ros2 launch crane_x7_bt_template_external_py sim.launch.py   # Python 版（模擬ハードウェア）
+ros2 run crane_x7_bt_template_external keyboard_input        # 別の端末で（Python 版なら _py の方）
 ```
 
-C++ 版と Python 版は、同時に起動しないこと（同じ名前のスキルが2つずつになる）。
+C++ 版と Python 版、template と template_use_external は、同時に起動しないこと
+（同じ名前のスキルが2つずつになる）。
+
+`keyboard_input` は端末のキー入力を読むので、launch ではなく別の端末で `ros2 run` で起動する。
