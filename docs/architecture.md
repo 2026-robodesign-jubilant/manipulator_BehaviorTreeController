@@ -2,6 +2,81 @@
 
 このリポジトリのコードが何をしているかを図でまとめる。使い方は [usage.md](usage.md)。
 
+## ディレクトリとファイル
+
+```
+manipulator_BehaviorTreeController/
+├── README.md                     リポジトリの入口。最小の例の動かし方、構成、パラメータ
+├── LICENSE                       Apache License 2.0
+├── deps.repos                    単体でビルドするときに取り込む依存（crane_x7_ros、crane_x7_description）
+├── docs/
+│   ├── usage.md                  使い方。単一ノードをスキルにする手順（C++ / Python の比較つき）
+│   └── architecture.md           仕組み（このファイル）
+│
+├── manipulator_bt_msgs/          ── BT とスキルの約束 ──
+│   ├── package.xml
+│   ├── CMakeLists.txt            アクションの定義からコードを生成する設定
+│   └── action/
+│       └── RunSkill.action       スキルを呼ぶ共通のアクション。goal は空、成否はアクションの状態で返す
+│
+├── manipulator_bt/               ── BT 本体（C++） ──
+│   ├── package.xml
+│   ├── CMakeLists.txt            bt_executor と、ヘッダだけのライブラリ skill_server をビルド・公開する
+│   ├── src/
+│   │   └── bt_executor.cpp       木を読み込んで回すノード。/bt/mode を {mode} に書き、Ctrl-C で取り消してから終わる
+│   └── include/manipulator_bt/
+│       ├── run_skill_node.hpp    BT ノード RunSkill。スキルを名前で呼び、halt されたら取り消す
+│       ├── resource_lock.hpp     資源（arm）の使用中を管理する。取り消しが終わるまで手放さない
+│       └── skill_server.hpp      C++ でスキルを書くためのライブラリ。run と stop を RunSkill のサーバにする
+│
+├── manipulator_bt_py/            ── スキルを書くためのライブラリ（Python） ──
+│   ├── package.xml
+│   ├── setup.py / setup.cfg      Python パッケージとしての設定
+│   ├── resource/manipulator_bt_py    ROS 2 にパッケージを登録するための空ファイル
+│   └── manipulator_bt_py/
+│       ├── __init__.py           SkillServer を from manipulator_bt_py import SkillServer で使えるようにする
+│       └── skill_server.py       Python 版の SkillServer。C++ 版と同じ動き
+│
+└── examples/                     ── サンプル（書き写して使う） ──
+    ├── cpp/manipulator_bt_crane_x7/          C++ 版（MoveGroupInterface。move_group に頼む）
+    │   ├── package.xml
+    │   ├── CMakeLists.txt        スキル2つをビルドし、manipulator_bt::skill_server をリンクする
+    │   ├── src/
+    │   │   ├── home_server.cpp           スキル home。いちばん短いスキルの例
+    │   │   └── pick_and_place_server.cpp スキル pick_and_place。crane_x7_examples の手順を9つの手順の列にしたもの
+    │   ├── trees/
+    │   │   └── pick_and_home.xml         木。{mode} が pick なら繰り返し、home なら戻って待つ
+    │   └── launch/
+    │       ├── bt.launch.py      スキル2つと bt_executor を起動（実機用。先に demo.launch.py を起動）
+    │       └── sim.launch.py     模擬ハードウェア、move_group、RViz、bt.launch.py をまとめて起動
+    │
+    └── python/manipulator_bt_crane_x7_py/    Python 版（MoveItPy。各スキルが MoveIt を持つ）
+        ├── package.xml
+        ├── setup.py / setup.cfg  スキル2つを実行ファイル（pick_and_place_server、home_server）として登録する
+        ├── resource/manipulator_bt_crane_x7_py   ROS 2 にパッケージを登録するための空ファイル
+        ├── manipulator_bt_crane_x7_py/
+        │   ├── __init__.py
+        │   ├── home.py           スキル home（Python 版）
+        │   └── pick_and_place.py スキル pick_and_place（Python 版）。crane_x7_examples_py の手順と同じ
+        ├── config/
+        │   └── moveit_py.yaml    MoveItPy の設定（計画の方法、速度の倍率など）。crane_x7_examples_py のものと同じ
+        ├── trees/
+        │   └── pick_and_home.xml 木。C++ 版と同じ内容
+        └── launch/
+            ├── bt.launch.py      スキル2つと bt_executor を起動（実機用。先に crane_x7_control を起動）
+            └── sim.launch.py     模擬ハードウェアと bt.launch.py をまとめて起動
+```
+
+### どのファイルを触るか
+
+| やりたいこと | 触るファイル |
+|---|---|
+| 動作の順番や分岐を変える | `examples/*/trees/pick_and_home.xml`（木） |
+| 新しいスキルを足す（C++） | `examples/cpp/.../src/` に cpp を足し、`CMakeLists.txt` と `launch/bt.launch.py` に追加 |
+| 新しいスキルを足す（Python） | `examples/python/.../manipulator_bt_crane_x7_py/` に py を足し、`setup.py` の `entry_points` と `launch/bt.launch.py` に追加 |
+| pick and place の位置を変える | `pick_and_place_server.cpp` または `pick_and_place.py` の定数（`PICK_X` など） |
+| BT の動き自体を変える（普段は触らない） | `manipulator_bt/`、`manipulator_bt_py/`、`manipulator_bt_msgs/` |
+
 ## パッケージ
 
 ```mermaid
