@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef MANIPULATOR_BT_CRANE_X7__SKILL_SERVER_HPP_
-#define MANIPULATOR_BT_CRANE_X7__SKILL_SERVER_HPP_
+#ifndef MANIPULATOR_BT__SKILL_SERVER_HPP_
+#define MANIPULATOR_BT__SKILL_SERVER_HPP_
 
 #include <atomic>
 #include <functional>
@@ -26,7 +26,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 
-namespace manipulator_bt_crane_x7
+namespace manipulator_bt
 {
 
 /**
@@ -129,6 +129,6 @@ private:
   std::atomic<bool> busy_{false};
 };
 
-}  // namespace manipulator_bt_crane_x7
+}  // namespace manipulator_bt
 
-#endif  // MANIPULATOR_BT_CRANE_X7__SKILL_SERVER_HPP_
+#endif  // MANIPULATOR_BT__SKILL_SERVER_HPP_

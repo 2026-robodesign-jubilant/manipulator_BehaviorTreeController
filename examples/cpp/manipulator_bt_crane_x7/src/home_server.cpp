@@ -18,12 +18,12 @@
 #include <memory>
 #include <thread>
 
-#include "manipulator_bt_crane_x7/skill_server.hpp"
+#include "manipulator_bt/skill_server.hpp"
 #include "moveit/move_group_interface/move_group_interface.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 using MoveGroupInterface = moveit::planning_interface::MoveGroupInterface;
-using manipulator_bt_crane_x7::SkillServer;
+using manipulator_bt::SkillServer;
 
 int main(int argc, char ** argv)
 {

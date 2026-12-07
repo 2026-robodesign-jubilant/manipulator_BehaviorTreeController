@@ -5,15 +5,21 @@ CRANE-X7 を動かすノードは書けるけれど、状態遷移（「この�
 
 動作（スキル）はこれまでどおり1つずつノードとして書き、どの動作をいつ動かすかは
 XML の木で書く。木を回す部分と「アームを同時に2つの動作で動かさない」管理は
-このリポジトリが受け持つ。
+このリポジトリが受け持つ。スキルは C++ でも Python でも書ける。
 
 ROS 2 Jazzy / [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP) v4（Nav2 の BT と同じもの）/ MoveIt
+
+| ドキュメント | 中身 |
+|---|---|
+| [docs/usage.md](docs/usage.md) | 使い方。単一ノードを BT から呼べるスキルにする手順（C++ / Python の比較つき） |
+| [docs/architecture.md](docs/architecture.md) | 仕組み。各コードが何をしているかの図 |
 
 ## 最小の例: pick and place と home を切り替える
 
 ```bash
-# 実機なし（模擬ハードウェア）
-ros2 launch manipulator_bt_crane_x7 sim.launch.py use_rviz:=false
+# 実機なし（模擬ハードウェア）。C++ 版か Python 版のどちらか一方を起動する
+ros2 launch manipulator_bt_crane_x7 sim.launch.py use_rviz:=false   # C++
+ros2 launch manipulator_bt_crane_x7_py sim.launch.py                # Python
 
 # 別の端末で切り替える
 ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: pick}"   # pick and place を繰り返す
@@ -23,33 +29,73 @@ ros2 topic pub -1 /bt/mode std_msgs/msg/String "{data: home}"   # home へ戻っ
 pick and place の途中で `home` に切り替えると、pick and place を取り消し、アームが
 止まりきってから home へ動く。
 
-実機では、先に `ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0` を
-起動し、`ros2 launch manipulator_bt_crane_x7 bt.launch.py` でスキルと BT を起動する。
+実機の場合:
+
+| | 先に起動するもの | そのあと |
+|---|---|---|
+| C++ 版 | `ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0`（move_group を含む） | `ros2 launch manipulator_bt_crane_x7 bt.launch.py` |
+| Python 版 | `ros2 launch crane_x7_control crane_x7_control.launch.py port_name:=/dev/ttyUSB0` | `ros2 launch manipulator_bt_crane_x7_py bt.launch.py` |
 
 ## 構成
+
+```
+manipulator_BehaviorTreeController/
+├── manipulator_bt_msgs/                 BT とスキルの約束（RunSkill アクション）
+├── manipulator_bt/                      C++: bt_executor、RunSkill、ResourceLock、SkillServer
+├── manipulator_bt_py/                   Python: SkillServer
+├── examples/
+│   ├── cpp/manipulator_bt_crane_x7/     C++ のサンプル（MoveGroupInterface）
+│   └── python/manipulator_bt_crane_x7_py/  Python のサンプル（MoveItPy）
+├── docs/
+└── deps.repos                           CRANE-X7（crane_x7_ros、crane_x7_description）
+```
 
 ```mermaid
 graph LR
   PUB["ros2 topic pub<br/>/bt/mode"] -- "/bt/mode" --> BT["bt_executor<br/>木: pick_and_home.xml"]
-  BT == "RunSkill" ==> PP["pick_and_place_server"]
-  BT == "RunSkill" ==> HM["home_server"]
-  PP -- MoveGroupInterface --> MG["move_group"]
-  HM -- MoveGroupInterface --> MG
-  MG == FollowJointTrajectory ==> CTRL["crane_x7_arm_controller"]
+  BT == "RunSkill" ==> PP["pick_and_place スキル"]
+  BT == "RunSkill" ==> HM["home スキル"]
+  PP --> MV["MoveIt"]
+  HM --> MV
+  MV == FollowJointTrajectory ==> CTRL["CRANE-X7 のコントローラ"]
 ```
 
-| パッケージ | 中身 |
-|---|---|
-| `manipulator_bt_msgs` | スキルを呼ぶ共通のアクション `RunSkill`（成否だけを返す） |
-| `manipulator_bt` | 木を回す `bt_executor` と、スキルを呼ぶ BT ノード `RunSkill` |
-| `manipulator_bt_crane_x7` | CRANE-X7 のスキル2つ（pick and place、home）、木、起動ファイル |
+## スキルを書く
 
-MoveIt の計画・実行は move_group 1つが行い、各スキルはそこへ頼むだけ
-（crane_x7_examples と同じ `MoveGroupInterface`）。
+単一ノードの動作を `run` に、止める処理を `stop` に書いて `SkillServer` に渡す。
 
-## 木の書き方
+```cpp
+// C++（MoveGroupInterface）
+SkillServer server(node, "home",
+  [arm](SkillServer::Context & context) {
+    arm->setNamedTarget("home");
+    return static_cast<bool>(arm->move());
+  },
+  [arm]() {arm->stop();});
+```
 
-[manipulator_bt_crane_x7/trees/pick_and_home.xml](manipulator_bt_crane_x7/trees/pick_and_home.xml):
+```python
+# Python（MoveItPy）
+def run(context):
+    arm.set_start_state_to_current_state()
+    arm.set_goal_state(configuration_name='home')
+    plan = arm.plan(single_plan_parameters=params)
+    if not plan or context.canceled():
+        return False
+    return robot.execute(plan.trajectory, controllers=[]).status == 'SUCCEEDED'
+
+def stop():
+    execution_manager.stop_execution()
+
+SkillServer(node, 'home', run, stop)
+```
+
+木からは、どちらも `<RunSkill action_name="home"/>` で呼ぶ。詳しい手順は [docs/usage.md](docs/usage.md)。
+
+## 木を書く
+
+[examples/cpp/manipulator_bt_crane_x7/trees/pick_and_home.xml](examples/cpp/manipulator_bt_crane_x7/trees/pick_and_home.xml)
+（Python 版も同じ木）:
 
 ```xml
 <Switch2 variable="{mode}" case_1="pick" case_2="home">
@@ -68,39 +114,6 @@ MoveIt の計画・実行は move_group 1つが行い、各スキルはそこへ
 - `Switch2` は `switch` 文と同じ。`{mode}` が変わると、動いている子を止めて別の子を始める
 - `<RunSkill action_name="..."/>` でスキルを名前で呼ぶ。スキルが成功すれば SUCCESS、失敗すれば FAILURE
 
-よく使う BehaviorTree.CPP の標準ノード:
-
-| やりたいこと | ノード |
-|---|---|
-| 順番に実行する | `Sequence` |
-| 成功するまで順に試す（失敗したら別の手） | `Fallback` |
-| 値で分岐する（switch 文） | `Switch2`、`Switch3` ... |
-| 繰り返す（-1 で無限） | `Repeat num_cycles` |
-| 失敗したらやり直す | `RetryUntilSuccessful num_attempts` |
-| 待つ | `Sleep msec` |
-
-## スキルを足す
-
-スキルは「アームを動かす関数」を `SkillServer` に渡したノード。C++ の BT ノードを書く必要はない。
-いちばん短い例が [home_server.cpp](manipulator_bt_crane_x7/src/home_server.cpp):
-
-```cpp
-SkillServer server(
-  node, "home",                                     // スキルの名前（木の action_name）
-  [arm](SkillServer::Context & context) {           // 動作の本体。true で成功
-    arm->setNamedTarget("home");
-    return static_cast<bool>(arm->move());
-  },
-  [arm]() {arm->stop();});                          // 取り消されたときに止める
-```
-
-1. crane_x7_examples のような単一ノードの `main` の中身を、`run`（上の2つ目の関数）に移す
-2. 動作の区切りごとに `context.canceled()` を確かめ、true なら false を返して抜ける
-   （[pick_and_place_server.cpp](manipulator_bt_crane_x7/src/pick_and_place_server.cpp) を参照）
-3. `stop` で、動いている最中のアームを止める（`MoveGroupInterface::stop()`）
-4. `CMakeLists.txt` の `foreach(skill ...)` に足し、起動ファイルで起動する
-5. 木に `<RunSkill action_name="スキルの名前"/>` と書く
-
 ## アームを同時に動かさない仕組み
 
 コントローラは、新しい軌道が届くと動いている軌道を捨てて新しいほうに従う。2つの動作が
@@ -114,7 +127,7 @@ SkillServer server(
 
 BT を通らずにアームを動かすもの（RViz の MotionPlanning パネルで計画・実行する、
 crane_x7_examples を同時に動かす、など）はこの管理の外にあるので、BT を動かしている
-間は使わないこと。
+間は使わないこと。詳しくは [docs/architecture.md](docs/architecture.md)。
 
 ### bt_executor のパラメータ
 

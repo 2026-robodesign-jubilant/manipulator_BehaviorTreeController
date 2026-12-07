@@ -26,13 +26,13 @@
 
 #include "angles/angles.h"
 #include "geometry_msgs/msg/pose.hpp"
-#include "manipulator_bt_crane_x7/skill_server.hpp"
+#include "manipulator_bt/skill_server.hpp"
 #include "moveit/move_group_interface/move_group_interface.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
 using MoveGroupInterface = moveit::planning_interface::MoveGroupInterface;
-using manipulator_bt_crane_x7::SkillServer;
+using manipulator_bt::SkillServer;
 
 class PickAndPlace
 {

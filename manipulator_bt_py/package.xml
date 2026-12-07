@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>manipulator_bt_py</name>
+  <version>0.2.0</version>
+  <description>BT（manipulator_bt）から呼べるスキルを Python で書くためのライブラリ（SkillServer）</description>
+  <maintainer email="arukahole137@gmail.com">YamamotoSoya</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>manipulator_bt_msgs</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
