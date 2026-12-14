@@ -14,6 +14,7 @@
 
 """BT から呼べるスキルを Python で書くためのライブラリ."""
 
+from manipulator_bt_py.move_group_client import MoveGroupClient
 from manipulator_bt_py.skill_server import SkillServer
 
-__all__ = ['SkillServer']
+__all__ = ['MoveGroupClient', 'SkillServer']
