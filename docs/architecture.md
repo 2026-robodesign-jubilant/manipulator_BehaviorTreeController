@@ -13,7 +13,7 @@ manipulator_BehaviorTreeController/
 │   ├── SKILL.md                  手順の本体（決まり、ファイルの分け方、4か所の変更、落とし穴、報告のしかた）
 │   └── references/
 │       ├── cpp.md                C++（MoveGroupInterface）でスキル版を足す方法
-│       └── python.md             Python（MoveItPy）でスキル版を足す方法
+│       └── python.md             Python（MoveGroupClient）でスキル版を足す方法
 ├── docs/
 │   ├── usage.md                  使い方。単一ノードをスキルにする手順（C++ / Python の比較つき）
 │   └── architecture.md           仕組み（このファイル）
@@ -39,8 +39,9 @@ manipulator_BehaviorTreeController/
 │   ├── setup.py / setup.cfg      Python パッケージとしての設定
 │   ├── resource/manipulator_bt_py    ROS 2 にパッケージを登録するための空ファイル
 │   └── manipulator_bt_py/
-│       ├── __init__.py           SkillServer を from manipulator_bt_py import SkillServer で使えるようにする
-│       └── skill_server.py       Python 版の SkillServer。C++ 版と同じ動き
+│       ├── __init__.py           SkillServer と MoveGroupClient を from manipulator_bt_py import ... で使えるようにする
+│       ├── skill_server.py       Python 版の SkillServer。C++ 版と同じ動き
+│       └── move_group_client.py  MoveGroupClient。move_group に計画・実行を頼む（Python 版の MoveGroupInterface）
 │
 └── examples/                     ── サンプル（書き写して使う） ──
     ├── cpp/                      C++ 版（MoveGroupInterface。move_group に頼む）
@@ -67,7 +68,7 @@ manipulator_BehaviorTreeController/
     │           ├── bt.launch.py  template のスキル2つと、bool_inputs: [pause, stop] を登録した bt_executor を起動
     │           └── sim.launch.py template の sim.launch.py に、この bt.launch.py を渡して起動
     │
-    └── python/                   Python 版（MoveItPy。各スキルが MoveIt を持つ）
+    └── python/                   Python 版（MoveGroupClient。C++ 版と同じく move_group に頼む）
         ├── template/             基本（パッケージ crane_x7_bt_template_py）
         │   ├── package.xml
         │   ├── setup.py / setup.cfg  スキル2つを実行ファイル（pick_and_place_server、home_server）として登録する
@@ -76,13 +77,11 @@ manipulator_BehaviorTreeController/
         │   │   ├── __init__.py
         │   │   ├── home.py       スキル home（Python 版）
         │   │   └── pick_and_place.py スキル pick_and_place（Python 版）。crane_x7_examples_py の手順と同じ
-        │   ├── config/
-        │   │   └── moveit_py.yaml    MoveItPy の設定（計画の方法、速度の倍率など）。crane_x7_examples_py のものと同じ
         │   ├── trees/
         │   │   └── pick_and_home.xml 木。C++ 版と同じ内容
         │   └── launch/
-        │       ├── bt.launch.py  スキル2つと bt_executor を起動（実機用。先に crane_x7_control を起動）
-        │       └── sim.launch.py 模擬ハードウェアと bt.launch.py をまとめて起動
+        │       ├── bt.launch.py  スキル2つと bt_executor を起動（実機用。先に demo.launch.py で move_group を起動）
+        │       └── sim.launch.py 模擬ハードウェア・move_group・bt.launch.py をまとめて起動（C++ 版と同じ組み立て）
         │
         └── template_use_external/    外部の変数（パッケージ crane_x7_bt_template_external_py）
             ├── package.xml
@@ -116,11 +115,11 @@ graph TB
   subgraph CORE["共通部（このリポジトリの本体）"]
     MSG["manipulator_bt_msgs<br/>RunSkill.action"]
     BT["manipulator_bt（C++）<br/>bt_executor / RunSkill / ResourceLock<br/>SkillServer（C++）"]
-    PY["manipulator_bt_py（Python）<br/>SkillServer（Python）"]
+    PY["manipulator_bt_py（Python）<br/>SkillServer（Python）<br/>MoveGroupClient"]
   end
   subgraph EX["サンプル（examples/）"]
     CPP["cpp/template<br/>home_server / pick_and_place_server<br/>MoveGroupInterface"]
-    PYX["python/template<br/>home / pick_and_place<br/>MoveItPy"]
+    PYX["python/template<br/>home / pick_and_place<br/>MoveGroupClient"]
     CPPE["cpp/template_use_external<br/>keyboard_input"]
     PYXE["python/template_use_external<br/>keyboard_input"]
   end
@@ -165,7 +164,7 @@ graph LR
   RS == "RunSkill アクション<br/>pick_and_place" ==> PP["pick_and_place_server"]
   RS == "RunSkill アクション<br/>home" ==> HM["home_server"]
 
-  PP --> MV["MoveIt<br/>C++: move_group<br/>Python: 各スキルの MoveItPy"]
+  PP --> MV["move_group（1つ）<br/>C++: MoveGroupInterface<br/>Python: MoveGroupClient"]
   HM --> MV
   MV == "FollowJointTrajectory" ==> CTRL["crane_x7_arm_controller<br/>crane_x7_gripper_controller"]
 ```

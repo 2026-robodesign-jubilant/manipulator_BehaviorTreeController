@@ -228,14 +228,17 @@ graph TB
 
 ## Python の場合
 
-`MoveItPy` を使う（crane_x7_examples_py と同じ）。MoveItPy は各スキルが自分の中に持つので、
-move_group は要らない。
+アームの計画・実行は、C++ と同じく move_group に頼む。Python には `MoveGroupInterface` が無いので、
+`manipulator_bt_py` の `MoveGroupClient` を使う（`/move_action` で計画して実行する、小さなクライアント）。
+MoveItPy は使わない（ノードの中に MoveIt をもう1つ持つことになり、周りの状況も設定も他のスキルと共有されない）。
 
 ### 比較（home へ戻る）
 
+元の単一ノード（`crane_x7_examples_py` 風の MoveItPy）を、move_group に頼むスキルにする:
+
 ```diff
-+from manipulator_bt_py import SkillServer
- from moveit.planning import MoveItPy, PlanRequestParameters
+-from moveit.planning import MoveItPy, PlanRequestParameters
++from manipulator_bt_py import MoveGroupClient, SkillServer
  import rclpy
 +from rclpy.executors import MultiThreadedExecutor
 
@@ -245,27 +248,22 @@ move_group は要らない。
 +    node = rclpy.create_node('home_server_py')                # スキルを提供する ROS ノード
 
 -    robot = MoveItPy(node_name='home_once')
-+    robot = MoveItPy(node_name='home_server_py_moveit')
-     arm = robot.get_planning_component('arm')
-     params = PlanRequestParameters(robot, 'ompl_rrtc')
-+    execution_manager = robot.get_trajectory_execution_manager()
-
+-    arm = robot.get_planning_component('arm')
+-    params = PlanRequestParameters(robot, 'ompl_rrtc')
+-
 -    arm.set_start_state_to_current_state()
 -    arm.set_goal_state(configuration_name='home')
 -    plan = arm.plan(single_plan_parameters=params)
 -    if plan:
 -        robot.execute(plan.trajectory, controllers=[])
++    move_group = MoveGroupClient('home_server_py_move_group')  # move_group に頼む
++
 +    def run(context):                                          # 2. 動作を関数にする
-+        arm.set_start_state_to_current_state()                #    ここは元と同じ
-+        arm.set_goal_state(configuration_name='home')
-+        plan = arm.plan(single_plan_parameters=params)
-+        if not plan or context.canceled():                    #    計画は止められないので後で確かめる
-+            return False
-+        status = robot.execute(plan.trajectory, controllers=[])
-+        return status.status == 'SUCCEEDED'                   # 3. 成否を返す
++        context.feedback('home へ移動')
++        return move_group.move_to_named('arm', 'home')         # 3. 成否を返す
 +
 +    def stop():                                                # 4. 止める
-+        execution_manager.stop_execution()
++        move_group.stop()
 +
 +    SkillServer(node, 'home', run, stop)
 +    executor = MultiThreadedExecutor()                         # 1. 複数スレッドで回す
@@ -283,25 +281,24 @@ C++ 版と Python 版で、同じ役割のコードの対応:
 |---|---|---|
 | ① 複数スレッドで回す | `MultiThreadedExecutor` + `std::thread spin_thread` | `MultiThreadedExecutor` + `executor.spin()` |
 | ② 動作を関数にして渡す | ラムダ `[arm](SkillServer::Context & context) {...}` | `def run(context):` |
-| ③ 成否を返す | `return static_cast<bool>(arm->move());` | `return status.status == 'SUCCEEDED'` |
-| ④ 止める | `[arm]() {arm->stop();}` | `def stop(): execution_manager.stop_execution()` |
-| MoveIt に頼む | `arm->setNamedTarget("home")` → `arm->move()` | `arm.set_goal_state(...)` → `arm.plan(...)` → `robot.execute(...)` |
+| ③ 成否を返す | `return static_cast<bool>(arm->move());` | `return move_group.move_to_named(...)` |
+| ④ 止める | `[arm]() {arm->stop();}` | `def stop(): move_group.stop()` |
+| MoveIt に頼む | `arm->setNamedTarget("home")` → `arm->move()` | `move_group.move_to_named('arm', 'home')` |
 
-Python 版では、MoveIt の「計画（`plan`）」と「実行（`execute`）」が分かれている。`stop()` で
-止められるのは実行の途中だけなので、計画が終わったあとに `context.canceled()` を確かめ、
-取り消されていたら実行しない。
+どちらも move_group の同じ口（`/move_action`）で計画して実行する。計画の途中で取り消すと、
+move_group は計画が終わった時点で実行に進まずに止まる（計画そのものは途中で止まらない）。
 
 ```mermaid
 graph LR
-  P["arm.plan()<br/>計画（止められない）"] --> C{"context.canceled()"}
-  C -- true --> N["return False<br/>動かさない"]
-  C -- false --> E["robot.execute()<br/>実行（stop() で止められる）"]
-  E --> R["return status.status == 'SUCCEEDED'"]
+  R["run(context)"] --> M["move_group.move_to_named()<br/>/move_action で計画して実行"]
+  M --> T["True / False を返す"]
+  S["stop()<br/>（別のスレッドから）"] -. "goal の取り消し<br/>＋実行中の軌道を止める" .-> M
 ```
 
 ### 手順が多い動作（pick and place）
 
-C++ と同じく、手順の列にして区切りごとに確かめる。関節の制限は `try` / `finally` で必ず外す。
+C++ と同じく、手順の列にして区切りごとに確かめる。関節の制限は、アームを動かすたびに
+計画のリクエストに入れる（`path_constraints`）。move_group には残らないので、後で外す処理は要らない。
 
 ```python
 steps = [
@@ -309,17 +306,18 @@ steps = [
     ('物体の上へ', lambda: self.move_arm(self.PICK_X, self.PICK_Y, self.LIFTING_HEIGHT)),
     # ...
 ]
-self.set_constraints()
-try:
-    for label, step in steps:
-        if context.canceled():
-            return False
-        context.feedback(label)
-        if not step():
-            return False
-    return True
-finally:
-    self.arm.set_path_constraints(Constraints())   # Jazzy には clear_path_constraints が無い
+for label, step in steps:
+    if context.canceled():
+        return False
+    context.feedback(label)
+    if not step():
+        return False
+return True
+
+def move_arm(self, x, y, z):
+    # ...goal（PoseStamped）を作る
+    return self.move_group.move_to_pose(
+        'arm', 'crane_x7_gripper_base_link', goal, self.arm_constraints)
 ```
 
 完成形: [examples/python/template/crane_x7_bt_template_py/pick_and_place.py](../examples/python/template/crane_x7_bt_template_py/pick_and_place.py)
@@ -328,11 +326,12 @@ finally:
 
 | | C++ | Python |
 |---|---|---|
-| MoveIt の使い方 | `MoveGroupInterface` で move_group に頼む | `MoveItPy` を各スキルが持つ |
-| MoveIt の本体 | move_group 1つ | スキルの数だけ（スキルが増えると重くなる） |
-| 止め方 | `MoveGroupInterface::stop()` | `get_trajectory_execution_manager().stop_execution()` |
-| 前提として起動するもの | CRANE-X7 と move_group（`demo.launch.py`） | CRANE-X7 のコントローラだけ |
-| ライブラリ | `manipulator_bt/skill_server.hpp`（`manipulator_bt::skill_server`） | `manipulator_bt_py`（`from manipulator_bt_py import SkillServer`） |
+| MoveIt の使い方 | `MoveGroupInterface` で move_group に頼む | `MoveGroupClient` で move_group に頼む |
+| MoveIt の本体 | move_group 1つ（全スキルで共有） | 同じ |
+| 止め方 | `MoveGroupInterface::stop()` | `MoveGroupClient.stop()` |
+| 前提として起動するもの | CRANE-X7 と move_group（`demo.launch.py`） | 同じ |
+| スキルのノードに渡す MoveIt の設定 | 要る（`MoveGroupInterface` がロボットのモデルを読む） | 要らない |
+| ライブラリ | `manipulator_bt/skill_server.hpp`（`manipulator_bt::skill_server`） | `manipulator_bt_py`（`SkillServer`、`MoveGroupClient`） |
 
 どちらも同じ `RunSkill` アクションを提供するので、BT からは区別がつかない。C++ のスキルと
 Python のスキルを1つの木の中で混ぜて使える。
@@ -513,7 +512,7 @@ class Worker(Node):
     def on_stop(self, msg):
         self.stop = msg.data
         if self.stop:
-            execution_manager.stop_execution()     # ③ 動いている最中なら止める
+            move_group.stop()                      # ③ 動いている最中なら止める
 
     def loop(self):                                 # 別スレッドで回す
         self.move_home()
@@ -569,7 +568,7 @@ parameters=[{
 | 外部の変数を受け取る | 動作のノードが自分で購読する | `bool_inputs` に名前を書くだけ（`bt_executor` が購読して `{pause}` に入れる） |
 | ① 区切りで止まる | `while self.pause: sleep` | `ScriptCondition pause == false` + `Fallback` + 待つサブツリー |
 | ② 動作中も確かめる | 手順ごとに `if self.stop` を書く | `ReactiveSequence` が毎 tick 確かめる |
-| ③ 途中で打ち切る | `stop_execution()` を自分で呼び、ループを抜ける | `ReactiveSequence` が halt → `RunSkill` が取り消す → スキルの `stop()` |
+| ③ 途中で打ち切る | `move_group.stop()` を自分で呼び、ループを抜ける | `ReactiveSequence` が halt → `RunSkill` が取り消す → スキルの `stop()` |
 | 打ち切ったあと | `move_home()` と待つ処理を書く | `StopAndWait` サブツリー |
 | 動作のコード | 外部の変数の処理と混ざる | 外部の変数を知らない（template のまま） |
 

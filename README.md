@@ -33,7 +33,7 @@ pick and place の途中で `home` に切り替えると、pick and place を取
 | | 先に起動するもの | そのあと |
 |---|---|---|
 | C++ 版 | `ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0`（move_group を含む） | `ros2 launch crane_x7_bt_template bt.launch.py` |
-| Python 版 | `ros2 launch crane_x7_control crane_x7_control.launch.py port_name:=/dev/ttyUSB0` | `ros2 launch crane_x7_bt_template_py bt.launch.py` |
+| Python 版 | `ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0`（C++ 版と同じ） | `ros2 launch crane_x7_bt_template_py bt.launch.py` |
 
 ## 構成
 
@@ -41,12 +41,12 @@ pick and place の途中で `home` に切り替えると、pick and place を取
 manipulator_BehaviorTreeController/
 ├── manipulator_bt_msgs/                 BT とスキルの約束（RunSkill アクション）
 ├── manipulator_bt/                      C++: bt_executor、RunSkill、ResourceLock、SkillServer
-├── manipulator_bt_py/                   Python: SkillServer
+├── manipulator_bt_py/                   Python: SkillServer、MoveGroupClient（move_group に頼む）
 ├── examples/
 │   ├── cpp/                         C++ のサンプル（MoveGroupInterface）
 │   │   ├── template/                基本: /bt/mode で pick と home を切り替える
 │   │   └── template_use_external/   外部の変数（キーボード入力）で止める
-│   └── python/                      Python のサンプル（MoveItPy）
+│   └── python/                      Python のサンプル（MoveGroupClient）
 │       ├── template/
 │       └── template_use_external/
 ├── docs/
@@ -91,20 +91,21 @@ SkillServer server(node, "home",
 ```
 
 ```python
-# Python（MoveItPy）
+# Python（MoveGroupClient）
+move_group = MoveGroupClient('home_server_move_group')
+
 def run(context):
-    arm.set_start_state_to_current_state()
-    arm.set_goal_state(configuration_name='home')
-    plan = arm.plan(single_plan_parameters=params)
-    if not plan or context.canceled():
-        return False
-    return robot.execute(plan.trajectory, controllers=[]).status == 'SUCCEEDED'
+    return move_group.move_to_named('arm', 'home')
 
 def stop():
-    execution_manager.stop_execution()
+    move_group.stop()
 
 SkillServer(node, 'home', run, stop)
 ```
+
+アームの計画・実行は、C++ も Python も move_group（1つ）に頼む。周りの状況（障害物・手に持っている物）と
+MoveIt の設定を、全スキルで共有するため。Python からは MoveItPy ではなく、`manipulator_bt_py` の
+`MoveGroupClient`（C++ の `MoveGroupInterface` にあたる小さなクライアント）を使う。
 
 木からは、どちらも `<RunSkill action_name="home"/>` で呼ぶ。詳しい手順は [docs/usage.md](docs/usage.md)。
 
