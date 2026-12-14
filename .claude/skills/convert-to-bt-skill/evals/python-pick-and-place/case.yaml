@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: python-pick-and-place
 expected_outcome: |
-  元の実行ファイル pick_and_place は残り、起動すると今までどおり1回 pick and place して終わる。スキル版の実行ファイル（例: pick_and_place_server）が足され、manipulator_bt_py の SkillServer をアクション名 pick_and_place で作り、MultiThreadedExecutor で回る。手順ごとに context.canceled() を確かめ、plan のあと execute の前にも確かめる。execute の成否を status で判定し、stop は stop_execution を呼ぶ。関節の制限は finally で空の Constraints を設定して外す。動作の中身は元のモジュールのクラスにあり、スキル版はそれを使う。setup.py に両方の実行ファイル、package.xml に manipulator_bt_py がある。
+  元の実行ファイル pick_and_place は残り、起動すると今までどおり1回 pick and place して終わる（動く順番と目標は同じ。起動の前提に move_group が加わる）。スキル版の実行ファイル（例: pick_and_place_server）が足され、manipulator_bt_py の SkillServer をアクション名 pick_and_place で作り、MultiThreadedExecutor で回る。MoveItPy をやめ、計画と実行は manipulator_bt_py の MoveGroupClient（move_group）に頼む。手順ごとに context.canceled() を確かめ、MoveGroupClient の戻り値で成否を決め、stop は MoveGroupClient の stop() を呼ぶ。関節の制限は計画のリクエストの path_constraints で渡す。動作の中身は元のモジュールのクラスにあり、元の main とスキル版の両方がそれを使う。setup.py に両方の実行ファイル、package.xml に manipulator_bt_py がある。
 context:
   scaffold_script: place-files.sh
