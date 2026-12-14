@@ -18,7 +18,7 @@ template のスキル2つ（Python 版）と、外部の変数を登録した bt
 スキルは template（crane_x7_bt_template_py）のものをそのまま使う。違うのは木と、
 bt_executor に外部の変数（pause、stop）を登録していることだけ。
 
-前提: CRANE-X7 のコントローラが動いていること。
+前提: CRANE-X7 と move_group が動いていること（template の bt.launch.py と同じ）。
 キーボード入力は別の端末で:
   ros2 run crane_x7_bt_template_external_py keyboard_input
 """
@@ -26,24 +26,12 @@ bt_executor に外部の変数（pause、stop）を登録していることだ�
 import os
 
 from ament_index_python.packages import get_package_share_directory
-from crane_x7_description.robot_description_loader import RobotDescriptionLoader
 from launch import LaunchDescription
 from launch_ros.actions import Node
-from moveit_configs_utils import MoveItConfigsBuilder
 
 
 def generate_launch_description():
     share = get_package_share_directory('crane_x7_bt_template_external_py')
-    template_share = get_package_share_directory('crane_x7_bt_template_py')
-
-    moveit_config = (
-        MoveItConfigsBuilder('crane_x7')
-        .moveit_cpp(file_path=os.path.join(template_share, 'config', 'moveit_py.yaml'))
-        .to_moveit_configs()
-    )
-    moveit_config.robot_description = {
-        'robot_description': RobotDescriptionLoader().load(),
-    }
 
     # スキルは template のもの（変更なし）
     skills = [
@@ -51,7 +39,6 @@ def generate_launch_description():
             package='crane_x7_bt_template_py',
             executable=executable,
             output='screen',
-            parameters=[moveit_config.to_dict()],
         )
         for executable in ('pick_and_place_server', 'home_server')
     ]

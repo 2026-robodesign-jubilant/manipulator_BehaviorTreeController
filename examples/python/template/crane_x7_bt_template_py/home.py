@@ -19,8 +19,7 @@
 C++ 版は examples/cpp/template/src/home_server.cpp。
 """
 
-from manipulator_bt_py import SkillServer
-from moveit.planning import MoveItPy, PlanRequestParameters
+from manipulator_bt_py import MoveGroupClient, SkillServer
 import rclpy
 from rclpy.executors import MultiThreadedExecutor
 
@@ -29,26 +28,15 @@ def main(args=None):
     rclpy.init(args=args)
     node = rclpy.create_node('home_server_py')
 
-    robot = MoveItPy(node_name='home_server_py_moveit')
-    arm = robot.get_planning_component('arm')
-    params = PlanRequestParameters(robot, 'ompl_rrtc')
-    params.max_velocity_scaling_factor = 1.0
-    params.max_acceleration_scaling_factor = 1.0
-    execution_manager = robot.get_trajectory_execution_manager()
+    # 計画・実行は move_group に頼む（C++ の MoveGroupInterface にあたる）
+    move_group = MoveGroupClient('home_server_py_move_group')
 
     def run(context):
         context.feedback('home へ移動')
-        arm.set_start_state_to_current_state()
-        arm.set_goal_state(configuration_name='home')
-        plan = arm.plan(single_plan_parameters=params)
-        # 計画は途中で止められないので、計画のあとに取り消しを確かめる
-        if not plan or context.canceled():
-            return False
-        status = robot.execute(plan.trajectory, controllers=[])
-        return status.status == 'SUCCEEDED'
+        return move_group.move_to_named('arm', 'home')
 
     def stop():
-        execution_manager.stop_execution()
+        move_group.stop()
 
     SkillServer(node, 'home', run, stop)
 

@@ -24,9 +24,7 @@ C++ 版は examples/cpp/template/src/pick_and_place_server.cpp。
 import math
 
 from geometry_msgs.msg import PoseStamped
-from manipulator_bt_py import SkillServer
-from moveit.core.robot_state import RobotState
-from moveit.planning import MoveItPy, PlanRequestParameters
+from manipulator_bt_py import MoveGroupClient, SkillServer
 from moveit_msgs.msg import Constraints, JointConstraint
 import rclpy
 from rclpy.executors import MultiThreadedExecutor
@@ -46,16 +44,10 @@ class PickAndPlace:
     GRASP_Z = 0.13
 
     def __init__(self):
-        self.robot = MoveItPy(node_name='pick_and_place_server_py_moveit')
-        self.arm = self.robot.get_planning_component('arm')
-        self.gripper = self.robot.get_planning_component('gripper')
-        self.robot_model = self.robot.get_robot_model()
-        self.execution_manager = self.robot.get_trajectory_execution_manager()
-
-        self.arm_params = PlanRequestParameters(self.robot, 'ompl_rrtc')
-        self.arm_params.max_velocity_scaling_factor = 1.0
-        self.arm_params.max_acceleration_scaling_factor = 1.0
-        self.gripper_params = PlanRequestParameters(self.robot, 'ompl_rrtc')
+        # 計画・実行は move_group に頼む（C++ の MoveGroupInterface にあたる）
+        self.move_group = MoveGroupClient('pick_and_place_server_py_move_group')
+        # 肘が机や自身に突っ込む解を抑える。アームを動かすたびに計画のリクエストに入れる
+        self.arm_constraints = self.make_constraints()
 
     def run(self, context):
         """1回分のピック＆プレース。取り消されるか失敗したら False."""
@@ -70,23 +62,17 @@ class PickAndPlace:
             ('離す', lambda: self.move_gripper(self.GRIPPER_OPEN)),
             ('持ち上げる', lambda: self.move_arm(self.PLACE_X, self.PLACE_Y, self.LIFTING_HEIGHT)),
         ]
-        # 肘が机や自身に突っ込む解を抑える。途中で抜けても必ず外す
-        self.set_constraints()
-        try:
-            for label, step in steps:
-                if context.canceled():
-                    return False
-                context.feedback(label)
-                if not step():
-                    return False
-            return True
-        finally:
-            # Jazzy の MoveItPy には clear_path_constraints が無いので、空の制約で上書きする
-            self.arm.set_path_constraints(Constraints())
+        for label, step in steps:
+            if context.canceled():
+                return False
+            context.feedback(label)
+            if not step():
+                return False
+        return True
 
     def stop(self):
-        """動いている最中のアームとグリッパを止める（取り消し用）."""
-        self.execution_manager.stop_execution()
+        """動いている最中のアームやグリッパを止める（取り消し用）."""
+        self.move_group.stop()
 
     def move_arm(self, x, y, z):
         goal = PoseStamped()
@@ -99,18 +85,15 @@ class PickAndPlace:
         goal.pose.orientation.y = quat[1]
         goal.pose.orientation.z = quat[2]
         goal.pose.orientation.w = quat[3]
-        self.arm.set_start_state_to_current_state()
-        self.arm.set_goal_state(pose_stamped_msg=goal, pose_link='crane_x7_gripper_base_link')
-        return self._plan_and_execute(self.arm, self.arm_params)
+        return self.move_group.move_to_pose(
+            'arm', 'crane_x7_gripper_base_link', goal, self.arm_constraints)
 
     def move_gripper(self, angle):
-        state = RobotState(self.robot_model)
-        state.set_joint_group_positions('gripper', [angle])
-        self.gripper.set_start_state_to_current_state()
-        self.gripper.set_goal_state(robot_state=state)
-        return self._plan_and_execute(self.gripper, self.gripper_params)
+        return self.move_group.move_to_joints(
+            'gripper', {'crane_x7_gripper_finger_a_joint': angle})
 
-    def set_constraints(self):
+    @staticmethod
+    def make_constraints():
         constraints = Constraints()
         constraints.name = 'arm_constraints'
         for joint_name, weight in (
@@ -122,14 +105,7 @@ class PickAndPlace:
             joint_constraint.tolerance_below = math.radians(30)
             joint_constraint.weight = weight
             constraints.joint_constraints.append(joint_constraint)
-        self.arm.set_path_constraints(constraints)
-
-    def _plan_and_execute(self, component, params):
-        plan = component.plan(single_plan_parameters=params)
-        if not plan:
-            return False
-        status = self.robot.execute(plan.trajectory, controllers=[])
-        return status.status == 'SUCCEEDED'
+        return constraints
 
 
 def main(args=None):
