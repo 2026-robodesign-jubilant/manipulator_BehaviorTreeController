@@ -34,6 +34,9 @@ SkillServer server(
 - `run` は goal ごとに別スレッドで実行される。実行中に届いた goal は拒否される
 - `run` が投げた例外は ABORTED として返る（サーバは落ちない）
 - `run` が返ったとき、取り消し中なら CANCELED、true なら SUCCEEDED、false なら ABORTED を BT に返す
+- `stop` は、取り消しのあと `run` が `context.canceled()` で気づくか返るまで、0.05 秒ごとに繰り返し呼ばれる
+  （`move()` の計画中に届いた取り消しで、計画のあとに動き出した軌道も止めるため）。何度呼ばれても困らない処理にする
+  （`MoveGroupInterface::stop()` はそのままでよい）。`run` の側でこの隙間を埋める処理は書かなくてよい
 - `server` は spin している間ずっと生きている必要がある（`main` のローカル変数でよい。`spin_thread.join()` より前に作る）
 
 ## 2. 元の実行ファイルを残してスキル版を足す（ファイルの分け方）

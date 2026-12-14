@@ -21,7 +21,10 @@ C++ 版（manipulator_bt/skill_server.hpp）と同じことを Python で行う�
     run(context)  動作の本体。成功なら True、失敗なら False。動作の区切りごとに
                   context.canceled() を確かめ、True なら False を返して抜ける
     stop()        動いている最中のアームを止める。取り消しが来たときに、
-                  run とは別のスレッドから呼ばれる
+                  run とは別のスレッドから呼ばれる。run が context.canceled() で
+                  取り消しに気づくか run が返るまで、繰り返し呼ばれる（計画中に
+                  届いた取り消しで、そのあと動き出した軌道も止めるため）。
+                  何度呼ばれても困らないように書く
 
 ノードは MultiThreadedExecutor で回すこと。1つのスレッドだと、run が動いている間に
 取り消しが届かない。
@@ -44,10 +47,14 @@ class SkillServer:
 
         def __init__(self, goal_handle):
             self._goal_handle = goal_handle
+            # run が取り消しに気づいたら True。そのあとは run に任せ、stop を呼び続けない
+            self.cancel_seen = False
 
         def canceled(self):
             """取り消しを受けていれば True."""
-            return self._goal_handle.is_cancel_requested
+            if self._goal_handle.is_cancel_requested:
+                self.cancel_seen = True
+            return self.cancel_seen
 
         def feedback(self, state):
             """いま何をしているかを知らせる（ログ・確認用）."""
@@ -77,14 +84,28 @@ class SkillServer:
         self._stop()
         return CancelResponse.ACCEPT
 
+    def _keep_stopping(self, goal_handle, context, done):
+        # 取り消しが計画中に届くと、そのときの stop は空振りし、計画のあとに動き出した
+        # 軌道は止まらない。run が取り消しに気づくまでは stop を繰り返す
+        while not done.wait(0.05):
+            if goal_handle.is_cancel_requested and not context.cancel_seen:
+                self._stop()
+
     def _execute(self, goal_handle):
         result = RunSkill.Result()
+        context = SkillServer.Context(goal_handle)
+        done = threading.Event()
+        watcher = threading.Thread(
+            target=self._keep_stopping, args=(goal_handle, context, done), daemon=True)
+        watcher.start()
         try:
-            ok = bool(self._run(SkillServer.Context(goal_handle)))
+            ok = bool(self._run(context))
         except Exception as ex:  # 例外でもサーバを落とさず、失敗として返す
             ok = False
             result.message = str(ex)
         finally:
+            done.set()
+            watcher.join()
             self._busy.release()
 
         if goal_handle.is_cancel_requested:

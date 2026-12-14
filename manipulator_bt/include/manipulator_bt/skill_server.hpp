@@ -16,6 +16,7 @@
 #define MANIPULATOR_BT__SKILL_SERVER_HPP_
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -36,7 +37,9 @@ namespace manipulator_bt
  *   run  … 動作の本体。true で成功、false で失敗。動作の区切りごとに
  *          canceled() を確かめ、true なら false を返して抜ける
  *   stop … 動いている最中のアームを止める（MoveGroupInterface::stop など）。
- *          取り消しが来たときに別のスレッドから呼ばれる
+ *          取り消しが来たときに別のスレッドから呼ばれる。run が canceled() で
+ *          取り消しに気づくか run が返るまで、繰り返し呼ばれる（計画中に届いた
+ *          取り消しで、そのあと動き出した軌道も止めるため）。何度呼ばれても困らないように書く
  *
  * 同時に実行する goal は1つだけ。実行中に届いた goal は拒否する。
  */
@@ -53,7 +56,16 @@ public:
     explicit Context(std::shared_ptr<GoalHandle> goal_handle)
     : goal_handle_(std::move(goal_handle)) {}
 
-    bool canceled() const {return goal_handle_->is_canceling();}
+    bool canceled() const
+    {
+      if (goal_handle_->is_canceling()) {
+        cancel_seen_ = true;
+      }
+      return cancel_seen_;
+    }
+
+    // run が取り消しに気づいたら true。そのあとは run に任せ、stop を呼び続けない
+    bool cancel_seen() const {return cancel_seen_;}
 
     void feedback(const std::string & state)
     {
@@ -64,6 +76,7 @@ public:
 
 private:
     std::shared_ptr<GoalHandle> goal_handle_;
+    mutable std::atomic<bool> cancel_seen_{false};
   };
 
   using Run = std::function<bool(Context &)>;
@@ -99,12 +112,27 @@ private:
   {
     Context context(goal_handle);
     auto result = std::make_shared<Action::Result>();
+
+    // 取り消しが計画中に届くと、そのときの stop は空振りし、計画のあとに動き出した
+    // 軌道は止まらない。run が取り消しに気づくまでは stop を繰り返す
+    std::atomic<bool> done{false};
+    std::thread watcher([this, &goal_handle, &context, &done]() {
+        while (!done) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          if (!done && goal_handle->is_canceling() && !context.cancel_seen()) {
+            stop_();
+          }
+        }
+      });
+
     bool ok = false;
     try {
       ok = run_(context);
     } catch (const std::exception & e) {
       result->message = e.what();
     }
+    done = true;
+    watcher.join();
 
     if (goal_handle->is_canceling()) {
       result->message = "取り消した";

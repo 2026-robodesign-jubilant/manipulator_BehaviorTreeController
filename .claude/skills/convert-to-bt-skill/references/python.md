@@ -35,6 +35,9 @@ SkillServer(node, 'スキルの名前', run, stop)   # 木の action_name。ア�
   （1本だと `run` の間に cancel が届かない）
 - 実行中に届いた goal は拒否される。`run` が投げた例外は ABORTED として返る
 - `run` が返ったとき、取り消し中なら CANCELED、True なら SUCCEEDED、False なら ABORTED を BT に返す
+- `stop` は、取り消しのあと `run` が `context.canceled()` で気づくか返るまで、0.05 秒ごとに繰り返し呼ばれる
+  （計画中に届いた取り消しで、計画のあとに動き出した軌道も止めるため）。何度呼ばれても困らない処理にする
+  （`stop_execution()` はそのままでよい）。`run` の側でこの隙間を埋める処理は書かなくてよい
 
 ## 2. 元の実行ファイルを残してスキル版を足す（ファイルの分け方）
 

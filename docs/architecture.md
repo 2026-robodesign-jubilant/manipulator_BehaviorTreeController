@@ -287,11 +287,19 @@ sequenceDiagram
     BT->>SS: 取り消し
     SS->>ST: stop()
     ST->>MV: 止める
+    loop run が取り消しに気づくまで 0.05 秒ごと
+      SS->>ST: stop()
+    end
     MV-->>RUN: 動作が失敗で戻る
   end
   RUN-->>SS: true / false
   SS-->>BT: 取り消し中なら CANCELED、true なら SUCCEEDED、false なら ABORTED
 ```
+
+`stop()` を繰り返すのは、取り消しが計画中に届いたときのため。計画中はまだ軌道が動いていないので、
+最初の `stop()` は空振りし、計画のあとに動き出した軌道は最後まで動いてしまう。`run` が
+`context.canceled()` で取り消しに気づいたら、そのあとは `run` に任せて繰り返しをやめる
+（`run` が取り消しの後始末でアームを動かしても止めない）。
 
 | | C++（`manipulator_bt/skill_server.hpp`） | Python（`manipulator_bt_py/skill_server.py`） |
 |---|---|---|
