@@ -1,6 +1,9 @@
 # manipulator_BehaviorTreeController
 
-CRANE-X7の状態繊維をBehaviorTreeを用いて行うパッケージ
+CRANE-X7 の状態遷移を、BehaviorTree（BT）で書くためのパッケージ。
+ロボット設計製作論 2026 チーム Jubilant で、各メンバーのパッケージ（紙への正対・読み上げ・押印・眠気）を 1 本の木でつなぐ土台として使っている。
+実際の木と起動のしかたは [robodesign2026_jubilant](https://github.com/2026-robodesign-jubilant/robodesign2026_jubilant)、
+つないだときに決めた約束と、見つかった問題の記録は、その [`docs/integration/`](https://github.com/2026-robodesign-jubilant/robodesign2026_jubilant/tree/main/docs/integration) にある。
 
 動作（スキル）はこれまでどおり1つずつノードとして書き、どの動作をいつ動かすかは
 XML の木で書く。木を回す部分と「アームを同時に2つの動作で動かさない」管理は
